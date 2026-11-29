@@ -8,7 +8,7 @@
   const MONTHS_FR = ['JANVIER', 'FÉVRIER', 'MARS', 'AVRIL', 'MAI', 'JUIN', 'JUILLET', 'AOÛT', 'SEPTEMBRE', 'OCTOBRE', 'NOVEMBRE', 'DÉCEMBRE'];
   const DOW = ['Di', 'Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa'];
   const TYPES = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup (non précisée)', FORM: 'Formation (valeur : code, ex. GB)', ABS: 'Autre absence', RENFORT: 'Renfort disponible', VEUT: 'Souhaite', EVITE: 'Évite', FIXE: 'Créneau imposé', CDT: 'Chef de tour (sur la période)' };
-  const COUNTER_FIELDS = [['hours', 'Heures'], ['nights', 'Nuits'], ['n1', 'N1 🌙'], ['meal', 'Repas 🍽️'], ['evenings', 'Soirées J3'], ['nightWE', 'Nuits WE/férié'], ['j0', 'J0']];
+  const COUNTER_FIELDS = [['hours', 'Heures'], ['nights', 'Nuits'], ['n1', 'N1 🌙'], ['meal', 'Repas 🍽️'], ['evenings', 'Soirées J3'], ['nightWE', 'Nuits WE/férié'], ['j0', 'J0'], ['r1', '-1 CDT']];
 
   /* ---------- État ---------- */
   function defaultState() {
@@ -662,11 +662,12 @@
     const st = statsFor(ui.statMonth);
     const reg = state.cfg.agents.filter(function (a) { return !a.renfort; }).map(function (a) { return a.id; });
     const keys = COUNTER_FIELDS.map(function (f) { return f[0]; }).concat(['days', 'weDays']);
-    const rate = function (k) { let s = 0, d = 0; reg.forEach(function (id) { s += st.after[id][k]; d += P.effDays(st.after[id], state.cfg, k); }); return d ? s / d : 0; };
+    const rate = function (k) { let s = 0, d = 0; reg.forEach(function (id) { s += st.after[id][k] || 0; d += P.eqDays(st.after[id], state.cfg, k); }); return d ? s / d : 0; };
+    const cdtIds = reg.filter(function (id) { return st.after[id].cdtDays > 0; }); // agents ayant été chefs de tour
     const labels = COUNTER_FIELDS.concat([['days', 'Jours travaillés'], ['weDays', 'Jours WE/férié']]);
     let h = '<div class="card"><div class="row"><label>Cumul jusqu\'à la fin de<select id="st-month">' +
       months.map(function (m) { return '<option' + (m === ui.statMonth ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label></div>' +
-      '<p class="muted">Cumul = compteurs initiaux + tous les mois générés jusqu\'au mois choisi (pas de remise à zéro au 1er janvier). Sous chaque valeur : « ce mois » et l\'écart au taux d\'équipe rapporté aux jours travaillés (rouge = trop chargé, bleu = moins chargé).</p></div>';
+      '<p class="muted">Cumul = compteurs initiaux + tous les mois générés jusqu\'au mois choisi (pas de remise à zéro au 1er janvier). Sous chaque valeur : « ce mois » et l\'écart au taux d\'équipe rapporté aux jours travaillés (rouge = trop chargé, bleu = moins chargé). « -1 CDT » : J1-1, J2-1, J3-1 tenus par chaque chef de tour, répartis entre chefs de tour au prorata de leurs jours travaillés en tant que chef de tour.</p></div>';
     h += '<div class="card" style="overflow:auto"><table class="stats" style="width:100%"><thead><tr><th>Agent</th>' + labels.map(function (l) { return '<th>' + l[1] + '</th>'; }).join('') + '<th>Souhaits OK / KO</th><th>Jours d\'absence</th></tr></thead><tbody>';
     sortedAgents().forEach(function (a) {
       const c = st.after[a.id], b = st.before[a.id];
@@ -675,17 +676,18 @@
       keys.forEach(function (k) {
         let cls = '', dv = '';
         const monthV = c[k] - b[k];
-        if (!a.renfort && k !== 'days' && k !== 'weDays') {
-          const d = c[k] - rate(k) * P.effDays(c, state.cfg, k), thr = k === 'hours' ? 8 : 1;
+        if (!a.renfort && k !== 'days' && k !== 'weDays' && (k !== 'r1' || c.cdtDays > 0)) {
+          const d = (c[k] || 0) - rate(k) * P.eqDays(c, state.cfg, k), thr = k === 'hours' ? 8 : 1;
           dv = (d > 0 ? '+' : '') + num(d);
           if (d >= thr) cls = 'hi'; else if (d <= -thr) cls = 'lo';
         }
-        h += '<td class="' + cls + '">' + num(c[k]) + '<small>ce mois ' + num(monthV) + (dv ? ' · écart ' + dv : '') + '</small></td>';
+        h += '<td class="' + cls + '">' + num(c[k] || 0) + '<small>ce mois ' + num(monthV || 0) + (dv ? ' · écart ' + dv : '') + '</small></td>';
       });
       h += '<td>' + c.prefOk + ' / ' + c.prefKo + '</td><td>' + c.absDays + '</td></tr>';
     });
     // Taux moyen par agent : moyenne des agents hors renforts (cumul, et « ce mois » en dessous)
-    const avg = function (k, src) { return reg.length ? reg.reduce(function (s, id) { return s + src[id][k]; }, 0) / reg.length : 0; };
+    // (« -1 CDT » : moyenne des seuls chefs de tour)
+    const avg = function (k, src) { const g = k === 'r1' ? cdtIds : reg; return g.length ? g.reduce(function (s, id) { return s + (src[id][k] || 0); }, 0) / g.length : 0; };
     h += '<tr class="avg"><td><i>Taux moyen par agent</i></td>' + keys.map(function (k) {
       return '<td>' + num(avg(k, st.after)) + '<small>ce mois ' + num(avg(k, st.after) - avg(k, st.before)) + '</small></td>';
     }).join('') + '<td></td><td>' + num(avg('absDays', st.after)) + '</td></tr>';
@@ -974,7 +976,7 @@
       '<label>Crédit d\'absence pour l\'équité (0 à 1)<input type="number" id="p-abscredit" step="0.1" min="0" max="1" style="width:90px" value="' + (c.absenceCredit === undefined ? 1 : c.absenceCredit) + '"></label>' +
       '<label>Nuits max. par agent et par mois<input type="number" id="p-maxnights" min="1" style="width:90px" value="' + P.caps(c).nights + '"></label>' +
       '<label>N1 max. par agent et par mois<input type="number" id="p-maxn1" min="1" style="width:90px" value="' + P.caps(c).n1 + '"></label></div><div class="row" style="margin-top:10px">' +
-      [['hours', 'Heures (par h)'], ['night', 'Nuit'], ['evening', 'Soirée J3'], ['nightWE', 'Nuit WE/férié'], ['n1', 'N1 🌙 (par écart)'], ['meal', 'Repas 🍽️ (par écart)'], ['n1Extra', '2e N1 du mois (exceptionnelle)'], ['j2tot', 'J2 tôt avant une nuit'], ['pref', 'Souhait / évitement']].map(function (x) {
+      [['hours', 'Heures (par h)'], ['night', 'Nuit'], ['evening', 'Soirée J3'], ['nightWE', 'Nuit WE/férié'], ['n1', 'N1 🌙 (par écart)'], ['meal', 'Repas 🍽️ (par écart)'], ['r1', '-1 chef de tour'], ['n1Extra', '2e N1 du mois (exceptionnelle)'], ['j2tot', 'J2 tôt avant une nuit'], ['pref', 'Souhait / évitement']].map(function (x) {
         return '<label>' + x[1] + '<input type="number" step="any" min="0" data-w="' + x[0] + '" value="' + w[x[0]] + '" style="width:90px"></label>';
       }).join('') +
       '</div><p class="muted">Crédit d\'absence : à 1, un jour d\'absence (congé, récup…) compte comme un jour de présence pour l\'équité des nuits, N1, repas, soirées, etc. : un agent absent rattrape ensuite son retard ; à 0, seule la présence compte. Les heures ne sont pas concernées. Plus le poids est élevé, plus l\'algorithme évite de charger un agent déjà au-dessus du taux d\'équipe sur ce critère. Le poids « souhait » doit rester élevé pour que les demandes soient prioritaires sur l\'équité.</p>' +

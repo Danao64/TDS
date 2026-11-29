@@ -512,6 +512,34 @@ const c = P.computeCounters(all, cfg, {});
   assert.strictEqual(JSON.stringify(r1.days.map(d => d.assign)), JSON.stringify(r2.days.map(d => d.assign)), 'les compteurs J2 tardifs / débuts tôt ne changent plus la génération');
   console.log('J2 tardifs / débuts tôt : OK (hors équilibre)');
 }
+// ---- « -1 » (J1-1, J2-1, J3-1) répartis entre chefs de tour, au prorata de leurs jours de chef de tour
+{
+  const cc = P.computeCounters(all, cfg, {});
+  const exp = id => cc[id].r1 / cc[id].cdtDays;
+  assert(Math.abs(exp('A1') - exp('A4')) < 0.04, '-1 inégaux entre chefs de tour : ' + cc.A1.r1 + '/' + cc.A1.cdtDays + ' vs ' + cc.A4.r1 + '/' + cc.A4.cdtDays);
+  assert.strictEqual(cc.A3.r1, 0, 'pas de -1 compté pour un non-CDT'); assert.strictEqual(cc.A3.cdtDays, 0);
+  assert(cc.A2.cdtDays > 0 && cc.A2.cdtDays < 20, 'A2 chef de tour en février seulement');
+  console.log('-1 chefs de tour : OK — A1 ' + cc.A1.r1 + ' / ' + cc.A1.cdtDays + ' j | A4 ' + cc.A4.r1 + ' / ' + cc.A4.cdtDays + ' j');
+}
+// ---- J0 répartis à tour de rôle : périodes d'option 2027, congés et récups, un agent absent deux mois
+{
+  const ids = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7'];
+  const cfgJ = Object.assign({}, cfg, { agents: cfg.agents.filter(a => !a.renfort), tablesCreuse: P.DEFAULT_TABLES_CREUSE, cardinal: 7,
+    cycle: Object.assign({}, cfg.cycle, { optionPeriods: P.DEFAULT_OPTION_PERIODS }) });
+  let sd = 11; const rj = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const rq = [{ agent: 'A6', from: '2027-03-01', to: '2027-04-30', type: 'ABS' }];
+  for (let i = 0; i < 35; i++) { const d = P.addDays('2027-01-01', Math.floor(rj() * 360)); rq.push({ agent: ids[Math.floor(rj() * 7)], from: d, to: P.addDays(d, Math.floor(rj() * 6)), type: rj() < .3 ? 'RS' : 'CF' }); }
+  let allJ = []; const acc = Object.fromEntries(ids.map(i => [i, 0])); let worst = 0;
+  for (let m = 1; m <= 12; m++) {
+    const month = '2027-' + String(m).padStart(2, '0');
+    const res = P.generateMonth(cfgJ, rq, P.computeCounters(allJ, cfgJ, {}), month, null, hist(allJ, month));
+    res.days.forEach(d => { if (d.role !== 'J0') return; Object.keys(d.assign).forEach(i => acc[i]++); worst = Math.max(worst, Math.max(...Object.values(acc)) - Math.min(...Object.values(acc))); });
+    allJ = allJ.concat(res.days);
+  }
+  const v = Object.values(acc), spread = Math.max(...v) - Math.min(...v);
+  assert(spread <= 1, 'J0 mal répartis en fin d\'année : ' + v.join(' ')); assert(worst <= 2, 'écart de J0 en cours d\'année : ' + worst);
+  console.log('J0 à tour de rôle : OK — ' + v.reduce((s, x) => s + x, 0) + ' J0 : ' + v.join(' ') + ' (écart fin d\'année ' + spread + ', au pire ' + worst + ' en cours d\'année)');
+}
 console.table(Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { h: +v.hours.toFixed(1), nuits: v.nights, N1: v.n1, repas: v.meal, soir: v.evenings, nWE: v.nightWE, tard: v.late, tot: v.early, j0: v.j0, jours: v.days }])));
 console.log('nuits:', nights, '| jours sans CDT:', noCdt, '| J0 hors N1:', j0n);
 console.log('agents de nuit avec J2 tôt la veille:', withEarly + '/' + nightAg, '(' + Math.round(100 * withEarly / nightAg) + ' %) | équipe de nuit conforme au plan:', planOk + '/' + planned);

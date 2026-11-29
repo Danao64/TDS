@@ -279,7 +279,14 @@
     }
   }
 
-  const ZERO = function () { return { hours: 0, nights: 0, n1: 0, meal: 0, evenings: 0, nightWE: 0, late: 0, early: 0, j0: 0, days: 0, weDays: 0, absDays: 0, prefOk: 0, prefKo: 0 }; };
+  const ZERO = function () { return { hours: 0, nights: 0, n1: 0, meal: 0, evenings: 0, nightWE: 0, late: 0, early: 0, j0: 0, r1: 0, cdtDays: 0, days: 0, weDays: 0, absDays: 0, prefOk: 0, prefKo: 0 }; };
+  // « -1 » des chefs de tour (J1-1, J2-1, J3-1) : r1 au total (sans détail par vacation), sur cdtDays jours
+  // travaillés (J1-J3) en tant que chef de tour. Équilibrés entre chefs de tour (décision de Damien, 29/11/2026).
+  function addCdtSlot(c, isCdt, kind, rank, sign) {
+    if (!isCdt || (kind !== 'J1' && kind !== 'J2' && kind !== 'J3')) return;
+    c.cdtDays += sign;
+    if (rank === 1) c.r1 += sign;
+  }
   function addAssignment(c, m, dType) {
     c.hours += m.hours; c.nights += m.night; c.evenings += m.evening; c.nightWE += m.nightWE;
     c.late += m.late; c.early += m.early; c.j0 += m.j0; c.days += 1;
@@ -402,6 +409,7 @@
         const a = d.assign[id];
         if (out[id]) {
           addAssignment(out[id], slotMetrics(a.kind, a.rank, a.range, d.dayType, cfg), d.dayType);
+          addCdtSlot(out[id], !!(d.cdt && d.cdt[id]), a.kind, a.rank, 1);
           if (a.n1) out[id].n1 += 1;
           if (a.meal) out[id].meal += 1;
         }
@@ -429,10 +437,12 @@
     const credit = cfg.absenceCredit === undefined ? 1 : +cfg.absenceCredit;
     return c.days + (key === 'hours' ? 0 : credit) * c.absDays;
   }
+  // Dénominateur de l'équité : jours travaillés en tant que chef de tour pour les « -1 », sinon effDays.
+  function eqDays(c, cfg, key) { return key.indexOf('r1') === 0 ? (c.cdtDays || 0) : effDays(c, cfg, key); }
 
   /* ---------- Génération d'un mois ---------- */
   // J2 tardifs et débuts tôt ne sont plus des critères d'équilibre (décision de Damien, 26/11/2026) : comptés pour information seulement.
-  const DEFAULT_WEIGHTS = { hours: 0.125, night: 8, evening: 1, nightWE: 2, n1: 8, meal: 2, j2tot: 25, pref: 40, n1Extra: 40 };
+  const DEFAULT_WEIGHTS = { hours: 0.125, night: 8, evening: 1, nightWE: 2, n1: 8, meal: 2, r1: 4, j2tot: 25, pref: 40, n1Extra: 40 };
   // Priorités d'équilibre (décision de Damien, 13/11/2026) : N1, nuits et repas passent avant tout le reste.
   // Poids utilisés par le lissage du mois à la place des pondérations ordinaires pour ces trois compteurs
   // (environ 100 fois plus lourds) : un échange qui les déséquilibre n'est jamais accepté pour gagner sur
@@ -497,6 +507,7 @@
       day.assign[id] = { slot: kind === 'J0' ? 'J0' : kind + '-' + rank, kind: kind, rank: rank, range: rangeStr };
       const m = slotMetrics(kind, rank, rangeStr, day.dayType, cfg);
       addAssignment(counters[id], m, day.dayType);
+      addCdtSlot(counters[id], !!day.cdt[id], kind, rank, 1);
       monthN[id] += m.night;
     }
     function flag(day, id, f) { day.assign[id][f] = true; counters[id][f] += 1; if (f === 'n1') monthN1[id] += 1; }
@@ -531,12 +542,12 @@
       // taux d'équipe (hors renforts) : l'écart se mesure par jour travaillé (N1 et repas compris : chaque agent,
       // chef de tour ou non, doit en faire autant)
       const rt = {};
-      ['hours', 'nights', 'evenings', 'nightWE', 'n1', 'meal'].forEach(function (key) {
+      ['hours', 'nights', 'evenings', 'nightWE', 'n1', 'meal', 'r1'].forEach(function (key) {
         let s = 0, d = 0;
-        regular.forEach(function (id) { s += counters[id][key]; d += effDays(counters[id], cfg, key); });
+        regular.forEach(function (id) { s += counters[id][key] || 0; d += eqDays(counters[id], cfg, key); });
         rt[key] = d ? s / d : 0;
       });
-      const dev = function (id, key) { return renfortIds.has(id) ? 0 : counters[id][key] - rt[key] * effDays(counters[id], cfg, key); };
+      const dev = function (id, key) { return renfortIds.has(id) ? 0 : (counters[id][key] || 0) - rt[key] * eqDays(counters[id], cfg, key); };
 
       if (free.length) {
         const needCdt = !fixedRank.has(1);
@@ -557,6 +568,7 @@
               if (matchesPref(p.value, m)) c += (p.type === 'VEUT' ? -W.pref : W.pref);
             });
             if (s.rank === 1 && needCdt && cdtFree && !cdtOf(id, k)) c += 1e6;   // rang 1 = chef de tour
+            if (s.rank === 1 && cdtOf(id, k)) c += W.r1 * dev(id, 'r1');   // « -1 » répartis entre chefs de tour
             return c + jitter(id + k + s.rank);
           });
         });
@@ -726,17 +738,17 @@
      * cela réduit l'écart global au taux d'équipe (somme pondérée des écarts au carré), sans toucher aux
      * journées figées, vacations verrouillées ou imposées, au rang 1 chef de tour, ni au J0 après N1. */
     (function refine() {
-      const KEYS = [['hours', 'hours'], ['nights', 'night'], ['evenings', 'evening'], ['nightWE', 'nightWE'], ['n1', 'n1'], ['meal', 'meal']];
+      const KEYS = [['hours', 'hours'], ['nights', 'night'], ['evenings', 'evening'], ['nightWE', 'nightWE'], ['n1', 'n1'], ['meal', 'meal'], ['r1', 'r1']];
       const rt = {}, PRIO = Object.assign({}, DEFAULT_PRIORITY, cfg.priority || {});
       KEYS.forEach(function (kw) {
         let s = 0, d = 0;
-        regular.forEach(function (id) { s += counters[id][kw[0]]; d += effDays(counters[id], cfg, kw[0]); });
+        regular.forEach(function (id) { s += counters[id][kw[0]] || 0; d += eqDays(counters[id], cfg, kw[0]); });
         rt[kw[0]] = d ? s / d : 0;
       });
       const load = function (id) { // écart global d'un agent
         const c = counters[id];
         let f = 0;
-        KEYS.forEach(function (kw) { const d = c[kw[0]] - rt[kw[0]] * effDays(c, cfg, kw[0]); f += (PRIO[kw[0]] !== undefined ? PRIO[kw[0]] : W[kw[1]]) / 2 * d * d; });
+        KEYS.forEach(function (kw) { const d = (c[kw[0]] || 0) - rt[kw[0]] * eqDays(c, cfg, kw[0]); f += (PRIO[kw[0]] !== undefined ? PRIO[kw[0]] : W[kw[1]]) / 2 * d * d; });
         if (!renfortIds.has(id)) {
           f += Math.max(0, monthN[id] - CAP.nights) * CAP_PENALTY;
           for (let x = 1; x < monthN1[id]; x++) f += n1Cost(id, x);   // 2e N1 : exceptionnelle ; au-delà du plafond : interdite
@@ -748,6 +760,7 @@
         const a = day.assign[id], m = metricsOf(day, a), c = counters[id];
         c.hours += sign * m.hours; c.nights += sign * m.night; c.evenings += sign * m.evening; c.nightWE += sign * m.nightWE;
         c.late += sign * m.late; c.early += sign * m.early;
+        addCdtSlot(c, !!day.cdt[id], a.kind, a.rank, sign);
         if (a.n1) c.n1 += sign;
         if (a.meal) c.meal += sign;
         monthN[id] += sign * m.night;
@@ -1064,6 +1077,6 @@
     DEFAULT_OPTION_PERIODS: DEFAULT_OPTION_PERIODS, DEFAULT_QUOTAS: DEFAULT_QUOTAS, DEFAULT_BC: DEFAULT_BC, DEFAULT_QUOTA_TYPES: DEFAULT_QUOTA_TYPES,
     quotaFor: quotaFor, bcFor: bcFor, quotaCheck: quotaCheck, quotaCycle: quotaCycle, quotaRange: quotaRange, cardinalOf: cardinalOf,
     ABSENCE_TYPES: ABSENCE_TYPES, absenceLabel: absenceLabel, cycleSpan: cycleSpan, requestSpan: requestSpan,
-    swapAgents: swapAgents, updateDays: updateDays, previewMonth: previewMonth, caps: caps, staffingCheck: staffingCheck, swapImpact: swapImpact, checkCdt: checkCdt, effDays: effDays, hungarian: hungarian, ZERO: ZERO
+    swapAgents: swapAgents, updateDays: updateDays, previewMonth: previewMonth, caps: caps, staffingCheck: staffingCheck, swapImpact: swapImpact, checkCdt: checkCdt, effDays: effDays, eqDays: eqDays, hungarian: hungarian, ZERO: ZERO
   };
 });
