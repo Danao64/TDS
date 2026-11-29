@@ -55,6 +55,11 @@ table.grid td.k-J3 small { color: #d3d9ff; }
 .ico { height: 1.4em; width: auto; vertical-align: middle; }
 .ico-chip { display: inline-flex; align-items: center; background: #2e3a8c; border-radius: 4px; padding: 1px 3px; vertical-align: middle; }
 table.grid td.k-J0 { background: var(--j0); }
+/* glisser-déposer pour échanger deux vacations du même jour */
+table.grid td[draggable="true"] { cursor: grab; }
+table.grid td.dd-src { opacity: .45; }
+table.grid td.dd-ok { outline: 2px dashed var(--accent, #3b82f6); outline-offset: -3px; }
+table.grid td.dd-over { outline: 3px solid var(--accent, #3b82f6); outline-offset: -3px; filter: brightness(1.12); }
 table.grid td.abs { background: var(--abs); color: var(--muted); }
 table.grid td.off { background: var(--off); }
 /* aperçu d'un mois non généré : jours disponibles légèrement teintés, demandes en étiquettes */

@@ -345,7 +345,11 @@
       mm.days.forEach(function (d) {
         const as = d.assign[a.id];
         if (as) {
-          h += '<td class="k-' + as.kind + (d.frozen ? ' frozen' : '') + ((d.lockedAgents && d.lockedAgents[a.id]) || d.locked ? ' lock' : '') + '" title="' + esc(P.DAY_TYPE_LABEL[d.dayType]) + '"><b class="scr">' + esc(as.slot) + '</b>' + printSlotHtml(as) + '<small>' + P.fmtRange(as.range) + '</small></td>';
+          // glisser-déposer : échange avec un autre agent du même jour (J1, J2, J3)
+          const dd = ['J1', 'J2', 'J3'].indexOf(d.role) >= 0 && Object.keys(d.assign).length > 1;
+          h += '<td class="k-' + as.kind + (d.frozen ? ' frozen' : '') + ((d.lockedAgents && d.lockedAgents[a.id]) || d.locked ? ' lock' : '') + '"' +
+            (dd ? ' draggable="true" data-dd="' + d.date + '|' + esc(a.id) + '"' : '') +
+            ' title="' + esc(P.DAY_TYPE_LABEL[d.dayType]) + (dd ? ' — glisser sur un autre agent du même jour pour échanger' : '') + '"><b class="scr">' + esc(as.slot) + '</b>' + printSlotHtml(as) + '<small>' + P.fmtRange(as.range) + '</small></td>';
         } else if (d.absent[a.id]) {
           h += '<td class="abs' + (d.frozen ? ' frozen' : '') + '" title="' + esc(absText(d, a.id)) + '">' + esc(d.absent[a.id]) + '</td>';
         } else h += '<td class="off' + (d.frozen ? ' frozen' : '') + off(d) + '"></td>';
@@ -499,7 +503,7 @@
       '<label>Agent A<select id="sw-a"></select></label><label>Agent B<select id="sw-b"></select></label>' +
       '<button class="btn" data-act="swap">Échanger</button><button class="btn sec" data-act="unlock">Déverrouiller A et B</button></div>' +
       '<div id="sw-suggest"></div>' +
-      '<p class="muted">Un échange fige tout le mois ❄ : les plannings individuels déjà diffusés ne bougent plus, même si vous régénérez le mois. Une absence posée après coup ne recalcule que sa journée (bandeau « Demandes posées après coup »). Les vacations des deux agents sont en plus verrouillées 🔒 : si vous dégelez le mois, l\'échange est conservé et le reste est recalculé autour. La vacation complète change d\'agent (N1 🌙 et repas 🍽️ compris).</p></div>';
+      '<p class="muted">Un échange fige tout le mois ❄ : les plannings individuels déjà diffusés ne bougent plus, même si vous régénérez le mois. Une absence posée après coup ne recalcule que sa journée (bandeau « Demandes posées après coup »). Les vacations des deux agents sont en plus verrouillées 🔒 : si vous dégelez le mois, l\'échange est conservé et le reste est recalculé autour. La vacation complète change d\'agent (N1 🌙 et repas 🍽️ compris).</p><p class="muted"><b>Plus rapide :</b> dans le tableau, faites glisser la case d\'un agent sur celle d\'un autre agent du même jour (J1, J2 ou J3), puis confirmez.</p></div>';
   }
   function fillSwap() {
     const mm = state.months[ui.month]; const sel = $('#sw-day'); if (!mm || !sel) return;
@@ -515,27 +519,71 @@
     const d = mm.days.find(function (x) { return x.date === $('#sw-day').value; }), a = $('#sw-a').value;
     if (!d || !d.assign[a]) { box.innerHTML = ''; return; }
     const counters = statsFor(ui.month).after;
-    const cdt = function (id) { return !!(d.cdt && d.cdt[id]); };
-    const nc = state.cfg.nightCount;
-    const list = Object.keys(d.assign).filter(function (b) { return b !== a; }).map(function (b) {
-      const x = d.assign[a], y = d.assign[b];
-      const same = x.range === y.range && !!x.n1 === !!y.n1 && !!x.meal === !!y.meal && x.kind === y.kind && (x.rank <= nc) === (y.rank <= nc);
-      const cdtKo = (x.rank === 1 && cdt(a) && !cdt(b)) || (y.rank === 1 && cdt(b) && !cdt(a));
-      return { b: b, delta: P.swapImpact(state.cfg, counters, d, a, b), same: same, cdtKo: cdtKo, slot: y };
-    }).filter(function (o) { return !o.same; });
+    const list = Object.keys(d.assign).filter(function (b) { return b !== a; }).map(function (b) { return swapInfo(d, a, b, counters); }).filter(function (o) { return !o.same; });
     if (!list.length) { box.innerHTML = '<p class="muted">Aucun échange utile pour ' + esc(a) + ' ce jour-là (vacations identiques).</p>'; return; }
     list.sort(function (p, q) { return (p.cdtKo - q.cdtKo) || (p.delta - q.delta); });
-    const verdict = function (o) {
-      if (o.cdtKo) return '<span class="bad">⚠ rang 1 sans chef de tour</span>';
-      if (o.delta < -0.5) return '<span class="good">rééquilibre</span>';
-      if (o.delta <= 0.5) return '<span class="muted">neutre</span>';
-      return '<span class="' + (o.delta > 8 ? 'bad' : 'warn') + '">déséquilibre ' + (o.delta > 8 ? 'fort' : 'léger') + '</span>';
-    };
+    const verdict = function (o) { const v = swapVerdict(o); return '<span class="' + v[0] + '">' + v[1] + '</span>'; };
     box.innerHTML = '<p class="muted" style="margin-bottom:4px">Échanges possibles pour <b>' + esc(a) + '</b> (' + esc(slotLabel(d.assign[a])) + '), du plus équitable au moins équitable — cliquez pour choisir l\'agent B :</p><div class="sw-list">' +
       list.map(function (o) {
         return '<button class="btn sec sw-pick" data-act="sw-pick" data-b="' + esc(o.b) + '"><b>' + esc(o.b) + '</b> · ' + esc(slotLabel(o.slot)) + ' · ' + verdict(o) + '</button>';
       }).join('') + '</div>';
   }
+  // Échange de a et b le jour d : vacations identiques ?, rang 1 retiré à un chef de tour ?, impact sur l'équité (compteurs cumulés)
+  function swapInfo(d, a, b, counters) {
+    const x = d.assign[a], y = d.assign[b], nc = state.cfg.nightCount;
+    const cdt = function (id) { return !!(d.cdt && d.cdt[id]); };
+    const same = x.range === y.range && !!x.n1 === !!y.n1 && !!x.meal === !!y.meal && x.kind === y.kind && (x.rank <= nc) === (y.rank <= nc);
+    const cdtKo = (x.rank === 1 && cdt(a) && !cdt(b)) || (y.rank === 1 && cdt(b) && !cdt(a));
+    return { b: b, delta: P.swapImpact(state.cfg, counters || statsFor(ui.month).after, d, a, b), same: same, cdtKo: cdtKo, slot: y };
+  }
+  function swapVerdict(o) { // [classe, texte]
+    if (o.cdtKo) return ['bad', '⚠ rang 1 sans chef de tour'];
+    if (o.delta < -0.5) return ['good', 'rééquilibre'];
+    if (o.delta <= 0.5) return ['muted', 'neutre'];
+    return [o.delta > 8 ? 'bad' : 'warn', 'déséquilibre ' + (o.delta > 8 ? 'fort' : 'léger')];
+  }
+  // Glisser-déposer dans la grille du Planning équipe : « date|agent » de la case source et de la case cible
+  function dropSwap(src, dst) {
+    const ps = src.split('|'), pd = dst.split('|');
+    if (ps[0] !== pd[0] || ps[1] === pd[1]) return;
+    const mm = state.months[ui.month], d = mm && mm.days.find(function (x) { return x.date === ps[0]; });
+    if (!d || !d.assign[ps[1]] || !d.assign[pd[1]]) return;
+    const a = ps[1], b = pd[1], x = d.assign[a], y = d.assign[b], o = swapInfo(d, a, b);
+    if (o.same) { toast(a + ' et ' + b + ' ont la même vacation le ' + fmtDay(d.date) + ' : rien à échanger.'); return; }
+    const line = function (id, as) { return id + ' prend ' + slotLabel(as) + ' (' + P.fmtRange(as.range) + ')'; };
+    const msg = 'Échanger les vacations du ' + fmtDay(d.date) + ' ?\n\n' + line(a, y) + '\n' + line(b, x) + '\n\nÉquité : ' + swapVerdict(o)[1] +
+      (o.cdtKo ? '\nLe rang 1 ne serait plus tenu par un chef de tour.' : '') +
+      '\n\nLe mois sera figé ❄ et les deux vacations verrouillées 🔒 (bouton « Annuler » pour revenir en arrière).';
+    if (confirm(msg)) doSwap(false, { date: d.date, a: a, b: b });
+  }
+  let dragSrc = null;
+  const DD_CLASSES = ['dd-src', 'dd-ok', 'dd-over'];
+  function ddClear(c, keep) { DD_CLASSES.forEach(function (k) { if (k !== keep) c.classList.toggle(k, false); }); }
+  function ddEnd() {
+    dragSrc = null;
+    $$('#tab-planning td.dd-src, #tab-planning td.dd-ok, #tab-planning td.dd-over').forEach(function (c) { ddClear(c); });
+  }
+  document.addEventListener('dragstart', function (e) {
+    const td = e.target.closest && e.target.closest('#tab-planning td[data-dd]'); if (!td) return;
+    dragSrc = td.dataset.dd;
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', dragSrc); } catch (x) { /* ignore */ }
+    td.classList.add('dd-src');
+    const date = dragSrc.split('|')[0];
+    $$('#tab-planning td[data-dd]').forEach(function (c) { if (c !== td && c.dataset.dd.split('|')[0] === date) c.classList.add('dd-ok'); });
+  });
+  document.addEventListener('dragover', function (e) {
+    const td = dragSrc && e.target.closest && e.target.closest('#tab-planning td.dd-ok'); if (!td) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+    $$('#tab-planning td.dd-over').forEach(function (c) { if (c !== td) c.classList.toggle('dd-over', false); });
+    td.classList.add('dd-over');
+  });
+  document.addEventListener('drop', function (e) {
+    const td = dragSrc && e.target.closest && e.target.closest('#tab-planning td.dd-ok'); if (!td) return;
+    e.preventDefault();
+    const src = dragSrc; ddEnd(); dropSwap(src, td.dataset.dd);
+  });
+  document.addEventListener('dragend', ddEnd);
   function bindPlanning() {
     const m = $('#pl-month'); if (m) m.onchange = function () { if (m.value) { ui.month = m.value; renderPlanning(); } };
     const sw = $('#sw-day'); if (sw) { sw.onchange = fillSwap; fillSwap(); $('#sw-a').onchange = suggestSwaps; }
@@ -593,10 +641,11 @@
       save(); render(); toast(todo.length + ' mois régénéré(s) dans l\'ordre : ' + todo.map(monthLabel).join(', ') + '.');
     } catch (e) { save(); render(); toast('Erreur : ' + e.message); }
   }
-  function doSwap(unlock) {
-    const mm = state.months[ui.month]; const d = mm.days.find(function (x) { return x.date === $('#sw-day').value; });
+  function doSwap(unlock, opt) { // opt = { date, a, b } (glisser-déposer), sinon la carte « Échanger deux agents »
+    const mm = state.months[ui.month], date = opt ? opt.date : $('#sw-day').value;
+    const d = mm.days.find(function (x) { return x.date === date; });
     try {
-      const a = $('#sw-a').value, b = $('#sw-b').value;
+      const a = opt ? opt.a : $('#sw-a').value, b = opt ? opt.b : $('#sw-b').value;
       if (!unlock && a === b) { toast('Choisissez deux agents différents.'); return; }
       pushUndo((unlock ? 'déverrouillage ' : 'échange ') + a + (unlock ? ' et ' : ' ↔ ') + b + ' le ' + fmtDay(d.date));
       if (unlock) {
