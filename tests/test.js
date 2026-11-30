@@ -429,7 +429,9 @@ all.filter(d => d.role === 'J3').forEach(d => {
     });
   }
   console.log('priorités : pire écart mensuel sur l\'année (rapporté aux jours travaillés) — nuits', worst.nights.toFixed(2), '| N1', worst.n1.toFixed(2), '| repas', worst.meal.toFixed(2));
-  Object.keys(worst).forEach(k => assert(worst[k] < 2, 'écart de ' + k + ' trop grand : ' + worst[k].toFixed(2)));
+  // nuits : 2,5 depuis la règle « nuits rapportées à la présence » (30/11/2026), qui étale le rattrapage après une absence ;
+  // repas : 2 au plus avec le plafond d'un repas par mois
+  Object.keys(worst).forEach(k => assert(worst[k] < ({ nights: 2.5, meal: 2 + 1e-9 }[k] || 2), 'écart de ' + k + ' trop grand : ' + worst[k].toFixed(2)));
 }
 
 // ---- repas : au plus 1 par agent et par mois (plafond réglable maxMealMonth), dépassement seulement inévitable et signalé
@@ -483,6 +485,34 @@ all.filter(d => d.role === 'J3').forEach(d => {
   const spread = k => { const v = ids.filter((i, n) => k !== 'nights' || n >= 2).map(i => P.devFrom(fc[i], k, ref, ci)); return Math.max(...v) - Math.min(...v); };
   console.log('compteurs initiaux : OK — N1 de janvier aux agents en retard, écart fin d\'année N1', spread('n1').toFixed(2), '| nuits (non-CDT)', spread('nights').toFixed(2), '| repas', spread('meal').toFixed(2));
   ['n1', 'nights', 'meal'].forEach(k => assert(spread(k) < 2, 'écart de départ non résorbé : ' + k));
+}
+
+// ---- nuits rapportées à la présence : au plus la moitié des J3 présents du mois (arrondi au-dessus), jamais toutes
+{
+  assert.deepStrictEqual([1, 2, 3, 4, 5, 6].map(p => P.nightShareCap({}, p)), [1, 1, 2, 2, 3, 3]);
+  assert.strictEqual(P.nightShareCap({}, 4, 0.6), 3, 'part imposée par le mois (petite équipe) plus forte');
+  assert.strictEqual(P.nightShareCap({}, 2, 0.9), 1, 'jamais toutes les J3 présentes de nuit');
+  assert.strictEqual(P.nightShareCap({ nightShare: 1 }, 4), 3);
+  // E5 absente la dernière semaine de janvier (4 J3 présents) et très en retard de nuits : 2 nuits, pas 3
+  const ids = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7'];
+  const ce = { ...cfg, agents: ids.map((id, i) => ({ id, renfort: false, cdt: i < 2 })) };
+  const base = {}; ids.forEach(id => { const ini = { nights: id === 'E5' ? 40 : 46 }; base[id] = Object.assign(P.ZERO(), ini, { ini }); });
+  const rq = [{ agent: 'E5', from: '2027-01-25', to: '2027-01-31', type: 'CF' }];
+  const nightsOf = conf => { const r = P.generateMonth(conf, rq, base, '2027-01', null, []); return P.computeCounters(r.days, conf, {}).E5.nights; };
+  const withRule = nightsOf(ce), loose = nightsOf({ ...ce, nightShare: 1 });
+  assert.strictEqual(withRule, 2, 'E5 : ' + withRule + ' nuits pour 4 J3 présents');
+  assert.strictEqual(loose, 3, 'sans la règle, E5 rattraperait 3 nuits');
+  // année simulée : aucun non-CDT ne fait toutes ses J3 présentes de nuit (dès 2 J3 présentes)
+  let allNights = 0;
+  for (let m = 1; m <= 12; m++) {
+    const mo = '2027-' + String(m).padStart(2, '0'), md = all.filter(d => d.date.startsWith(mo) && d.role === 'J3' && Object.keys(d.assign).length);
+    ['A2', 'A3', 'A5', 'A6', 'A7'].forEach(id => {
+      const pres = md.filter(d => !d.absent[id]), n = pres.filter(d => d.assign[id] && d.assign[id].rank <= 3).length;
+      if (pres.length >= 2 && n === pres.length) allNights++;
+    });
+  }
+  assert.strictEqual(allNights, 0, 'agent de nuit à toutes ses J3 présentes');
+  console.log('nuits / présence : OK — 4 J3 présents → 2 nuits (3 sans la règle), jamais toutes les J3 présentes de nuit');
 }
 
 // ---- aperçu d'un mois non généré : structure du cycle et demandes

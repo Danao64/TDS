@@ -1029,7 +1029,8 @@
       '<label>Crédit d\'absence pour l\'équité (0 à 1)<input type="number" id="p-abscredit" step="0.1" min="0" max="1" style="width:90px" value="' + (c.absenceCredit === undefined ? 1 : c.absenceCredit) + '"></label>' +
       '<label>Nuits max. par agent et par mois<input type="number" id="p-maxnights" min="1" style="width:90px" value="' + P.caps(c).nights + '"></label>' +
       '<label>N1 max. par agent et par mois<input type="number" id="p-maxn1" min="1" style="width:90px" value="' + P.caps(c).n1 + '"></label>' +
-      '<label>Repas max. par agent et par mois<input type="number" id="p-maxmeal" min="1" style="width:90px" value="' + P.caps(c).meal + '"></label></div><div class="row" style="margin-top:10px">' +
+      '<label>Repas max. par agent et par mois<input type="number" id="p-maxmeal" min="1" style="width:90px" value="' + P.caps(c).meal + '"></label>' +
+      '<label title="Sur le mois, nuits au plus égales à cette part des J3 où l\'agent est présent (arrondi au-dessus) : 0,5 = 2 nuits pour 4 J3 présents">Part max. de nuits sur les J3 présents<input type="number" id="p-share" step="0.05" min="0.3" max="1" style="width:90px" value="' + P.caps(c).share + '"></label></div><div class="row" style="margin-top:10px">' +
       [['hours', 'Heures (par h)'], ['night', 'Nuit'], ['evening', 'Soirée J3'], ['nightWE', 'Nuit WE/férié'], ['n1', 'N1 🌙 (par écart)'], ['meal', 'Repas 🍽️ (par écart)'], ['r1', '-1 chef de tour'], ['n1Extra', '2e N1 du mois (exceptionnelle)'], ['j2tot', 'J2 tôt avant une nuit'], ['pref', 'Souhait / évitement']].map(function (x) {
         return '<label>' + x[1] + '<input type="number" step="any" min="0" data-w="' + x[0] + '" value="' + w[x[0]] + '" style="width:90px"></label>';
       }).join('') +
@@ -1109,7 +1110,7 @@
       try { qb = JSON.parse($('#p-quotas').value); } catch (err) { throw new Error('quotas / BC : JSON invalide.'); }
       if (!qb.quotas || !qb.quotas.normal || !qb.quotas.creuse || !qb.bc || !qb.bc.normal || !qb.bc.creuse) throw new Error('quotas / BC : il faut « quotas » et « bc », chacun avec « normal » et « creuse ».');
       const quotaTypes = $$('[data-qt]').filter(function (i) { return i.checked; }).map(function (i) { return i.dataset.qt; });
-      Object.assign(c, { quotas: qb.quotas, bc: qb.bc, quotaTypes: quotaTypes, agents: agents, tables: tables, tablesCreuse: tablesCreuse, holidays: hol, cardinal: +$('#p-card').value || 0, minStaff: +$('#p-min').value || 1, nightCount: +$('#p-nights').value || 0, j0Range: $('#p-j0').value.trim(), j0RangeSunday: $('#p-j0sun').value.trim(), j2EarlyMax: j2e, absenceCredit: Math.min(1, Math.max(0, parseFloat($('#p-abscredit').value) || 0)), maxNightsMonth: Math.max(1, +$('#p-maxnights').value || 3), maxN1Month: Math.max(1, +$('#p-maxn1').value || 2), maxMealMonth: Math.max(1, +$('#p-maxmeal').value || 1), weights: weights });
+      Object.assign(c, { quotas: qb.quotas, bc: qb.bc, quotaTypes: quotaTypes, agents: agents, tables: tables, tablesCreuse: tablesCreuse, holidays: hol, cardinal: +$('#p-card').value || 0, minStaff: +$('#p-min').value || 1, nightCount: +$('#p-nights').value || 0, j0Range: $('#p-j0').value.trim(), j0RangeSunday: $('#p-j0sun').value.trim(), j2EarlyMax: j2e, absenceCredit: Math.min(1, Math.max(0, parseFloat($('#p-abscredit').value) || 0)), maxNightsMonth: Math.max(1, +$('#p-maxnights').value || 3), maxN1Month: Math.max(1, +$('#p-maxn1').value || 2), maxMealMonth: Math.max(1, +$('#p-maxmeal').value || 1), nightShare: Math.min(1, Math.max(0.3, parseFloat($('#p-share').value) || 0.5)), weights: weights });
       c.cycle = { anchor: anchor, normal: normal, optionPeriods: periods };
       state.initial = initial;
       const renamed = old.filter(function (id) { return !seen.has(id); });

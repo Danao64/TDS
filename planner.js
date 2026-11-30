@@ -478,10 +478,22 @@
   // Rythme de rattrapage : l'équité se fait sur l'année, pas en un mois. Au plus maxNightsMonth nuits par agent et par mois,
   // une N1 par mois (une 2e seulement exceptionnellement, coût n1Extra), jamais plus de maxN1Month ; au plus maxMealMonth
   // repas par agent et par mois (1 par défaut, décision de Damien du 30/11/2026).
-  const CAP_PENALTY = 1e4;
+  // Nuits rapportées à la présence (Damien, 30/11/2026) : sur le mois, au plus nightShare (la moitié par défaut, arrondi
+  // au-dessus) des J3 où l'agent est présent, pour qu'un agent peu présent ne fasse pas toutes ses J3 de nuit
+  // (ex. 4 J3 présents : 2 nuits, pas 3). Règle souple (SHARE_PENALTY), le rang 1 chef de tour reste prioritaire.
+  const CAP_PENALTY = 1e4, SHARE_PENALTY = 1e4;
   function caps(cfg) {
     return { nights: cfg.maxNightsMonth === undefined ? 3 : +cfg.maxNightsMonth, n1: cfg.maxN1Month === undefined ? 2 : +cfg.maxN1Month,
-      meal: cfg.maxMealMonth === undefined ? 1 : +cfg.maxMealMonth };
+      meal: cfg.maxMealMonth === undefined ? 1 : +cfg.maxMealMonth, share: cfg.nightShare === undefined ? 0.5 : +cfg.nightShare };
+  }
+  // ratio = part de nuits que le mois impose à l'équipe (postes de nuit / présences en J3) : si elle dépasse nightShare
+  // (petite équipe, absences), c'est elle qui sert de limite.
+  // Jamais toutes les J3 présentes de nuit (au plus présentes - 1, dès 2 J3 présentes).
+  function nightShareCap(cfg, presentJ3, ratio) {
+    const C = caps(cfg);
+    let n = Math.ceil(Math.max(C.share, ratio || 0) * presentJ3 - 1e-9);
+    if (presentJ3 >= 2) n = Math.min(n, presentJ3 - 1);
+    return Math.min(C.nights, Math.max(1, n));
   }
 
   function earlyLimit(cfg) {
@@ -534,6 +546,16 @@
       });
       return { avail: avail, absent: absent, absType: absType };
     }
+    // J3 du mois où chaque agent est présent, et nuits qu'il peut faire en conséquence (règle souple)
+    const presJ3 = {}, shareCap = {};
+    cfg.agents.forEach(function (a) { presJ3[a.id] = 0; });
+    for (let k = from; k <= to; k = addDays(k, 1)) if (roles[k] === 'J3') availability(k).avail.forEach(function (id) { presJ3[id] += 1; });
+    let j3Days = 0, j3Pres = 0;
+    for (let k = from; k <= to; k = addDays(k, 1)) if (roles[k] === 'J3') j3Days++;
+    regular.forEach(function (id) { j3Pres += presJ3[id]; });
+    const teamShare = j3Pres ? cfg.nightCount * j3Days / j3Pres : 0;
+    cfg.agents.forEach(function (a) { shareCap[a.id] = nightShareCap(cfg, presJ3[a.id], teamShare); });
+    const overShare = function (id, n) { return renfortIds.has(id) ? 0 : Math.max(0, (n === undefined ? monthN[id] + 1 : n) - shareCap[id]); };
     function applyAssign(day, id, kind, rank, rangeStr) {
       day.assign[id] = { slot: kind === 'J0' ? 'J0' : kind + '-' + rank, kind: kind, rank: rank, range: rangeStr };
       const m = slotMetrics(kind, rank, rangeStr, day.dayType, cfg);
@@ -586,6 +608,7 @@
             if (m.night) {
               c += W.n1 * dev(id, 'n1') + W.meal * dev(id, 'meal');
               if (!renfortIds.has(id) && monthN[id] >= CAP.nights) c += CAP_PENALTY;   // plafond mensuel de nuits
+              else if (overShare(id) > 0) c += SHARE_PENALTY;                            // au-delà de la moitié des J3 présents
               if (opts.plan && opts.plan.indexOf(id) < 0) c += 1e5;      // équipe de nuit prévue la veille
               if (opts.noEarly && opts.noEarly(id)) c += W.j2tot;        // pas de J2 tôt la veille
             }
@@ -772,7 +795,7 @@
         let f = 0;
         KEYS.forEach(function (kw) { const d = devFrom(c, kw[0], ref, cfg); f += (PRIO[kw[0]] !== undefined ? PRIO[kw[0]] : W[kw[1]]) / 2 * d * d; });
         if (!renfortIds.has(id)) {
-          f += Math.max(0, monthN[id] - CAP.nights) * CAP_PENALTY;
+          f += Math.max(0, monthN[id] - CAP.nights) * CAP_PENALTY + overShare(id, monthN[id]) * SHARE_PENALTY;
           for (let x = 1; x < monthN1[id]; x++) f += n1Cost(id, x);   // 2e N1 : exceptionnelle ; au-delà du plafond : interdite
           f += Math.max(0, monthMeal[id] - CAP.meal) * CAP_PENALTY;   // repas au-delà du plafond mensuel
         }
@@ -871,6 +894,7 @@
       if (a.renfort) return;
       if (monthN[a.id] > CAP.nights) warnings.push(a.id + ' : ' + monthN[a.id] + ' nuits ce mois (plafond ' + CAP.nights + ', dépassement inévitable : effectif insuffisant ou journées imposées).');
       if (monthN1[a.id] > CAP.n1) warnings.push(a.id + ' : ' + monthN1[a.id] + ' N1 ce mois (plafond ' + CAP.n1 + ', dépassement inévitable).');
+      if (monthN[a.id] <= CAP.nights && overShare(a.id, monthN[a.id]) > 0) warnings.push(a.id + ' : ' + monthN[a.id] + ' nuits pour ' + presJ3[a.id] + ' J3 présent(s) ce mois (au-delà de ' + shareCap[a.id] + ', inévitable : peu d\'agents de nuit disponibles ou chef de tour seul).');
       if (monthMeal[a.id] > CAP.meal) warnings.push(a.id + ' : ' + monthMeal[a.id] + ' repas ce mois (plafond ' + CAP.meal + ', dépassement inévitable : trop peu d\'agents de nuit disponibles).');
     });
     days.forEach(checkCdt);
@@ -1100,6 +1124,6 @@
     DEFAULT_OPTION_PERIODS: DEFAULT_OPTION_PERIODS, DEFAULT_QUOTAS: DEFAULT_QUOTAS, DEFAULT_BC: DEFAULT_BC, DEFAULT_QUOTA_TYPES: DEFAULT_QUOTA_TYPES,
     quotaFor: quotaFor, bcFor: bcFor, quotaCheck: quotaCheck, quotaCycle: quotaCycle, quotaRange: quotaRange, cardinalOf: cardinalOf,
     ABSENCE_TYPES: ABSENCE_TYPES, absenceLabel: absenceLabel, cycleSpan: cycleSpan, requestSpan: requestSpan,
-    swapAgents: swapAgents, updateDays: updateDays, previewMonth: previewMonth, caps: caps, staffingCheck: staffingCheck, swapImpact: swapImpact, checkCdt: checkCdt, effDays: effDays, eqDays: eqDays, teamRef: teamRef, devFrom: devFrom, hungarian: hungarian, ZERO: ZERO
+    swapAgents: swapAgents, updateDays: updateDays, previewMonth: previewMonth, caps: caps, nightShareCap: nightShareCap, staffingCheck: staffingCheck, swapImpact: swapImpact, checkCdt: checkCdt, effDays: effDays, eqDays: eqDays, teamRef: teamRef, devFrom: devFrom, hungarian: hungarian, ZERO: ZERO
   };
 });
