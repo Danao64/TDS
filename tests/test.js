@@ -432,6 +432,31 @@ all.filter(d => d.role === 'J3').forEach(d => {
   Object.keys(worst).forEach(k => assert(worst[k] < 2, 'écart de ' + k + ' trop grand : ' + worst[k].toFixed(2)));
 }
 
+// ---- repas : au plus 1 par agent et par mois (plafond réglable maxMealMonth), dépassement seulement inévitable et signalé
+{
+  const perMonth = {};
+  all.forEach(d => Object.keys(d.assign).forEach(id => { if (d.assign[id].meal) { const k = id + '|' + d.date.slice(0, 7); perMonth[k] = (perMonth[k] || 0) + 1; } }));
+  const over = Object.keys(perMonth).filter(k => perMonth[k] > 1);
+  const meals = Object.values(perMonth).reduce((s, v) => s + v, 0), j3 = all.filter(d => d.role === 'J3' && Object.keys(d.assign).length).length;
+  assert.strictEqual(over.length, 0, 'plus d\'un repas dans le mois : ' + over.join(', '));
+  assert.strictEqual(meals, j3, 'un repas par nuit');
+  // équipe de 5 sur un mois à 6 nuits : 6 repas pour 5 agents, un 2e repas est inévitable et signalé
+  const ids5 = ['C1', 'C2', 'C3', 'C4', 'C5'];
+  const c5 = { ...cfg, agents: ids5.map((id, i) => ({ id, renfort: false, cdt: i < 2 })), minStaff: 3 };
+  const roles5 = P.buildRoles(cfg.cycle, '2027-01-01', '2027-12-31');
+  const mo5 = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map(m => '2027-' + m).find(mo => Object.keys(roles5).filter(k => k.startsWith(mo) && roles5[k] === 'J3').length > 5);
+  const r5 = P.generateMonth(c5, [], {}, mo5, null, []);
+  const m5 = P.computeCounters(r5.days, c5, {});
+  const n5 = r5.days.filter(d => d.role === 'J3').length;
+  assert(n5 > 5, mo5 + ' doit compter plus de 5 nuits');
+  assert.strictEqual(ids5.filter(i => m5[i].meal > 1).length, n5 - 5, 'seulement les repas en trop');
+  assert(r5.warnings.some(w => w.includes('repas ce mois')), 'alerte de dépassement du plafond de repas');
+  // plafond réglé à 2
+  const r5b = P.generateMonth({ ...c5, maxMealMonth: 2 }, [], {}, mo5, null, []);
+  assert(!r5b.warnings.some(w => w.includes('repas ce mois')));
+  console.log('repas : OK — au plus 1 par agent et par mois (' + meals + ' repas sur l\'année), dépassement inévitable signalé');
+}
+
 // ---- aperçu d'un mois non généré : structure du cycle et demandes
 {
   const rq = [{ agent: 'A2', from: '2027-06-08', to: '2027-06-08', type: 'FORM', value: 'GB' }, { agent: 'A5', from: '2027-06-06', to: '2027-06-06', type: 'CYC' },

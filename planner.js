@@ -450,9 +450,13 @@
   // entre deux agents 10-12 % → 1-3 %, de 2 N1 10-14 % → 6-9 %, de 2 repas 10-20 % → 5-12 %.
   const DEFAULT_PRIORITY = { nights: 800, n1: 1600, meal: 800 };
   // Rythme de rattrapage : l'équité se fait sur l'année, pas en un mois. Au plus maxNightsMonth nuits par agent et par mois,
-  // une N1 par mois (une 2e seulement exceptionnellement, coût n1Extra), jamais plus de maxN1Month.
+  // une N1 par mois (une 2e seulement exceptionnellement, coût n1Extra), jamais plus de maxN1Month ; au plus maxMealMonth
+  // repas par agent et par mois (1 par défaut, décision de Damien du 30/11/2026).
   const CAP_PENALTY = 1e4;
-  function caps(cfg) { return { nights: cfg.maxNightsMonth === undefined ? 3 : +cfg.maxNightsMonth, n1: cfg.maxN1Month === undefined ? 2 : +cfg.maxN1Month }; }
+  function caps(cfg) {
+    return { nights: cfg.maxNightsMonth === undefined ? 3 : +cfg.maxNightsMonth, n1: cfg.maxN1Month === undefined ? 2 : +cfg.maxN1Month,
+      meal: cfg.maxMealMonth === undefined ? 1 : +cfg.maxMealMonth };
+  }
 
   function earlyLimit(cfg) {
     const m = /^(\d{1,2})[:h](\d{2})?$/i.exec(String(cfg.j2EarlyMax || '10:00').trim());
@@ -483,9 +487,10 @@
     (history || []).forEach(function (d) { byDate[d.date] = d; });
     const days = [];
     const CAP = caps(cfg);
-    const monthN = {}, monthN1 = {}; // nuits et N1 de chaque agent dans le mois en cours
-    cfg.agents.forEach(function (a) { monthN[a.id] = 0; monthN1[a.id] = 0; });
+    const monthN = {}, monthN1 = {}, monthMeal = {}; // nuits, N1 et repas de chaque agent dans le mois en cours
+    cfg.agents.forEach(function (a) { monthN[a.id] = 0; monthN1[a.id] = 0; monthMeal[a.id] = 0; });
     const n1Cost = function (id, cnt) { const c = cnt === undefined ? monthN1[id] : cnt; return c >= CAP.n1 ? CAP_PENALTY : (c >= 1 ? W.n1Extra : 0); };
+    const mealCost = function (id) { return monthMeal[id] >= CAP.meal ? CAP_PENALTY : 0; }; // plafond mensuel de repas
     const pinned = {}; // date -> agents dont la vacation est imposée ou verrouillée (intouchables au lissage)
 
     function availability(k) {
@@ -510,7 +515,7 @@
       addCdtSlot(counters[id], !!day.cdt[id], kind, rank, 1);
       monthN[id] += m.night;
     }
-    function flag(day, id, f) { day.assign[id][f] = true; counters[id][f] += 1; if (f === 'n1') monthN1[id] += 1; }
+    function flag(day, id, f) { day.assign[id][f] = true; counters[id][f] += 1; if (f === 'n1') monthN1[id] += 1; if (f === 'meal') monthMeal[id] += 1; }
 
     // Résout les vacations J1/J2/J3 d'un jour SANS modifier les compteurs (sert aussi aux simulations).
     function solve(k, dt, kind, avail, fixedList, opts) {
@@ -587,7 +592,7 @@
           cand.forEach(function (a) {
             cand.forEach(function (b) {
               if (a === b) return;
-              const c = W.n1 * dev(a.id, 'n1') + n1Cost(a.id) + W.meal * dev(b.id, 'meal') + jn(a, 'n') + jn(b, 'm');
+              const c = W.n1 * dev(a.id, 'n1') + n1Cost(a.id) + W.meal * dev(b.id, 'meal') + mealCost(b.id) + jn(a, 'n') + jn(b, 'm');
               if (!best || c < best.c) best = { a: a, b: b, c: c };
             });
           });
@@ -599,7 +604,7 @@
           }
           const c2 = plain();
           if (!hasMeal && c2.length) {
-            c2.sort(function (a, b) { return dev(a.id, 'meal') + jn(a, 'm') - dev(b.id, 'meal') - jn(b, 'm'); });
+            c2.sort(function (a, b) { return W.meal * dev(a.id, 'meal') + mealCost(a.id) + jn(a, 'm') - W.meal * dev(b.id, 'meal') - mealCost(b.id) - jn(b, 'm'); });
             c2[0].meal = true;
           }
         }
@@ -752,6 +757,7 @@
         if (!renfortIds.has(id)) {
           f += Math.max(0, monthN[id] - CAP.nights) * CAP_PENALTY;
           for (let x = 1; x < monthN1[id]; x++) f += n1Cost(id, x);   // 2e N1 : exceptionnelle ; au-delà du plafond : interdite
+          f += Math.max(0, monthMeal[id] - CAP.meal) * CAP_PENALTY;   // repas au-delà du plafond mensuel
         }
         return f;
       };
@@ -765,6 +771,7 @@
         if (a.meal) c.meal += sign;
         monthN[id] += sign * m.night;
         if (a.n1) monthN1[id] += sign;
+        if (a.meal) monthMeal[id] += sign;
       };
       const isNight = function (day, id) { const a = day && day.assign[id]; return !!a && a.kind === 'J3' && a.rank <= cfg.nightCount; };
       // règles souples d'un agent ce jour-là : souhaits / évitements, J2 tôt la veille d'une nuit
@@ -847,6 +854,7 @@
       if (a.renfort) return;
       if (monthN[a.id] > CAP.nights) warnings.push(a.id + ' : ' + monthN[a.id] + ' nuits ce mois (plafond ' + CAP.nights + ', dépassement inévitable : effectif insuffisant ou journées imposées).');
       if (monthN1[a.id] > CAP.n1) warnings.push(a.id + ' : ' + monthN1[a.id] + ' N1 ce mois (plafond ' + CAP.n1 + ', dépassement inévitable).');
+      if (monthMeal[a.id] > CAP.meal) warnings.push(a.id + ' : ' + monthMeal[a.id] + ' repas ce mois (plafond ' + CAP.meal + ', dépassement inévitable : trop peu d\'agents de nuit disponibles).');
     });
     days.forEach(checkCdt);
     return { month: month, days: days, warnings: warnings, generatedAt: new Date().toISOString() };
