@@ -457,6 +457,34 @@ all.filter(d => d.role === 'J3').forEach(d => {
   console.log('repas : OK — au plus 1 par agent et par mois (' + meals + ' repas sur l\'année), dépassement inévitable signalé');
 }
 
+// ---- compteurs initiaux (sans nombre de jours) : écarts de départ, non rapportés aux jours travaillés du planning
+{
+  const ids = ['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7'];
+  const ci = { ...cfg, agents: ids.map((id, i) => ({ id, renfort: false, cdt: i < 2 })), cycle: { ...cfg.cycle, optionPeriods: P.DEFAULT_OPTION_PERIODS } };
+  const n1 = [16, 17, 16, 16, 15, 16, 17], nights = [48, 46, 47, 47, 46, 48, 47], meal = [16, 16, 15, 16, 16, 17, 16];
+  const base = {};
+  ids.forEach((id, i) => { const ini = { n1: n1[i], nights: nights[i], meal: meal[i], hours: 1500, evenings: 40, nightWE: 15 }; base[id] = Object.assign(P.ZERO(), ini, { ini }); });
+  const rq = [{ agent: 'D3', from: '2027-01-07', to: '2027-01-18', type: 'CF' }, { agent: 'D6', from: '2027-01-25', to: '2027-01-30', type: 'CF' }];
+  // écart = (initial - moyenne des initiaux) + (planifié - taux × jours) : au départ, écart = initial - moyenne
+  const ref0 = P.teamRef(base, ids, ci, ['n1']);
+  assert(Math.abs(P.devFrom(base.D5, 'n1', ref0, ci) - (15 - 113 / 7)) < 1e-9);
+  const jan = P.generateMonth(ci, rq, base, '2027-01', null, []);
+  const mc = P.computeCounters(jan.days, ci, {});
+  // 5 N1 en janvier : les deux agents à 17 n'en font pas, ceux à 15-16 en font une
+  assert.deepStrictEqual(ids.filter(i => mc[i].n1 === 0).sort(), ['D2', 'D7'], 'N1 de janvier : ' + ids.map(i => i + '=' + mc[i].n1).join(' '));
+  // sur l'année, les écarts de départ se résorbent
+  let d = jan.days;
+  for (let m = 2; m <= 12; m++) {
+    const mo = '2027-' + String(m).padStart(2, '0');
+    d = d.concat(P.generateMonth(ci, rq, P.computeCounters(d, ci, base), mo, null, hist(d, mo)).days);
+  }
+  const fc = P.computeCounters(d, ci, base), ref = P.teamRef(fc, ids, ci, ['n1', 'nights', 'meal']);
+  // nuits : comparées entre non-CDT (les chefs de tour tiennent le J3-1, donc plus de nuits : écart structurel)
+  const spread = k => { const v = ids.filter((i, n) => k !== 'nights' || n >= 2).map(i => P.devFrom(fc[i], k, ref, ci)); return Math.max(...v) - Math.min(...v); };
+  console.log('compteurs initiaux : OK — N1 de janvier aux agents en retard, écart fin d\'année N1', spread('n1').toFixed(2), '| nuits (non-CDT)', spread('nights').toFixed(2), '| repas', spread('meal').toFixed(2));
+  ['n1', 'nights', 'meal'].forEach(k => assert(spread(k) < 2, 'écart de départ non résorbé : ' + k));
+}
+
 // ---- aperçu d'un mois non généré : structure du cycle et demandes
 {
   const rq = [{ agent: 'A2', from: '2027-06-08', to: '2027-06-08', type: 'FORM', value: 'GB' }, { agent: 'A5', from: '2027-06-06', to: '2027-06-06', type: 'CYC' },

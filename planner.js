@@ -439,6 +439,32 @@
   }
   // Dénominateur de l'équité : jours travaillés en tant que chef de tour pour les « -1 », sinon effDays.
   function eqDays(c, cfg, key) { return key.indexOf('r1') === 0 ? (c.cdtDays || 0) : effDays(c, cfg, key); }
+  /* Référence d'équité. Les compteurs initiaux (c.ini, saisis dans Paramètres, sans nombre de jours) ne sont pas
+   * rapportés aux jours travaillés : ce sont des écarts de départ, comme si tous les agents avaient travaillé autant
+   * de jours avant le planning. Écart d'un agent = (initial - moyenne des initiaux) + (planifié - taux planifié × jours).
+   * Un agent sans compteur initial pour ce critère (nouvel arrivant, nouveau chef de tour) part de l'équilibre.
+   * Avant cette correction (30/11/2026), le taux d'équipe mélangeait initiaux et jours planifiés : en janvier, un seul
+   * jour travaillé de plus « valait » une N1 entière et faussait la répartition. */
+  function iniOf(c, key) { return (c && c.ini && +c.ini[key]) || 0; }
+  function teamRef(counters, ids, cfg, keys) {
+    const ref = { rate: {}, mean: {} };
+    keys.forEach(function (key) {
+      let s = 0, d = 0, si = 0, ni = 0;
+      ids.forEach(function (id) {
+        const c = counters[id]; if (!c) return;
+        const ini = iniOf(c, key);
+        s += (c[key] || 0) - ini; d += eqDays(c, cfg, key);
+        if (ini > 0) { si += ini; ni++; }
+      });
+      ref.rate[key] = d ? s / d : 0;
+      ref.mean[key] = ni ? si / ni : 0;
+    });
+    return ref;
+  }
+  function devFrom(c, key, ref, cfg) {
+    const ini = iniOf(c, key);
+    return (c[key] || 0) - ini - ref.rate[key] * eqDays(c, cfg, key) + (ini > 0 ? ini - ref.mean[key] : 0);
+  }
 
   /* ---------- Génération d'un mois ---------- */
   // J2 tardifs et débuts tôt ne sont plus des critères d'équilibre (décision de Damien, 26/11/2026) : comptés pour information seulement.
@@ -546,13 +572,8 @@
 
       // taux d'équipe (hors renforts) : l'écart se mesure par jour travaillé (N1 et repas compris : chaque agent,
       // chef de tour ou non, doit en faire autant)
-      const rt = {};
-      ['hours', 'nights', 'evenings', 'nightWE', 'n1', 'meal', 'r1'].forEach(function (key) {
-        let s = 0, d = 0;
-        regular.forEach(function (id) { s += counters[id][key] || 0; d += eqDays(counters[id], cfg, key); });
-        rt[key] = d ? s / d : 0;
-      });
-      const dev = function (id, key) { return renfortIds.has(id) ? 0 : (counters[id][key] || 0) - rt[key] * eqDays(counters[id], cfg, key); };
+      const ref = teamRef(counters, regular, cfg, ['hours', 'nights', 'evenings', 'nightWE', 'n1', 'meal', 'r1']);
+      const dev = function (id, key) { return renfortIds.has(id) ? 0 : devFrom(counters[id], key, ref, cfg); };
 
       if (free.length) {
         const needCdt = !fixedRank.has(1);
@@ -744,16 +765,12 @@
      * journées figées, vacations verrouillées ou imposées, au rang 1 chef de tour, ni au J0 après N1. */
     (function refine() {
       const KEYS = [['hours', 'hours'], ['nights', 'night'], ['evenings', 'evening'], ['nightWE', 'nightWE'], ['n1', 'n1'], ['meal', 'meal'], ['r1', 'r1']];
-      const rt = {}, PRIO = Object.assign({}, DEFAULT_PRIORITY, cfg.priority || {});
-      KEYS.forEach(function (kw) {
-        let s = 0, d = 0;
-        regular.forEach(function (id) { s += counters[id][kw[0]] || 0; d += eqDays(counters[id], cfg, kw[0]); });
-        rt[kw[0]] = d ? s / d : 0;
-      });
+      const PRIO = Object.assign({}, DEFAULT_PRIORITY, cfg.priority || {});
+      const ref = teamRef(counters, regular, cfg, KEYS.map(function (kw) { return kw[0]; }));
       const load = function (id) { // écart global d'un agent
         const c = counters[id];
         let f = 0;
-        KEYS.forEach(function (kw) { const d = (c[kw[0]] || 0) - rt[kw[0]] * eqDays(c, cfg, kw[0]); f += (PRIO[kw[0]] !== undefined ? PRIO[kw[0]] : W[kw[1]]) / 2 * d * d; });
+        KEYS.forEach(function (kw) { const d = devFrom(c, kw[0], ref, cfg); f += (PRIO[kw[0]] !== undefined ? PRIO[kw[0]] : W[kw[1]]) / 2 * d * d; });
         if (!renfortIds.has(id)) {
           f += Math.max(0, monthN[id] - CAP.nights) * CAP_PENALTY;
           for (let x = 1; x < monthN1[id]; x++) f += n1Cost(id, x);   // 2e N1 : exceptionnelle ; au-delà du plafond : interdite
@@ -1002,15 +1019,13 @@
     const mx = slotMetrics(x.kind, x.rank, x.range, day.dayType, cfg), my = slotMetrics(y.kind, y.rank, y.range, day.dayType, cfg);
     const val = function (m, as, key) { return key[2] ? m[key[2]] : (as[key[0]] ? 1 : 0); };
     let delta = 0;
+    const ref = teamRef(counters, reg, cfg, SWAP_KEYS.map(function (key) { return key[0]; }));
     SWAP_KEYS.forEach(function (key) {
-      let s = 0, d = 0;
-      reg.forEach(function (id) { s += counters[id][key[0]]; d += effDays(counters[id], cfg, key[0]); });
-      const rate = d ? s / d : 0;
       const diff = val(my, y, key) - val(mx, x, key); // ce que a gagne (et b perd) en prenant la vacation de b
       if (!diff) return;
       [[a, diff], [b, -diff]].forEach(function (p) {
         if (reg.indexOf(p[0]) < 0) return;
-        const dev = counters[p[0]][key[0]] - rate * effDays(counters[p[0]], cfg, key[0]);
+        const dev = devFrom(counters[p[0]], key[0], ref, cfg);
         delta += W[key[1]] / 2 * ((dev + p[1]) * (dev + p[1]) - dev * dev);
       });
     });
@@ -1085,6 +1100,6 @@
     DEFAULT_OPTION_PERIODS: DEFAULT_OPTION_PERIODS, DEFAULT_QUOTAS: DEFAULT_QUOTAS, DEFAULT_BC: DEFAULT_BC, DEFAULT_QUOTA_TYPES: DEFAULT_QUOTA_TYPES,
     quotaFor: quotaFor, bcFor: bcFor, quotaCheck: quotaCheck, quotaCycle: quotaCycle, quotaRange: quotaRange, cardinalOf: cardinalOf,
     ABSENCE_TYPES: ABSENCE_TYPES, absenceLabel: absenceLabel, cycleSpan: cycleSpan, requestSpan: requestSpan,
-    swapAgents: swapAgents, updateDays: updateDays, previewMonth: previewMonth, caps: caps, staffingCheck: staffingCheck, swapImpact: swapImpact, checkCdt: checkCdt, effDays: effDays, eqDays: eqDays, hungarian: hungarian, ZERO: ZERO
+    swapAgents: swapAgents, updateDays: updateDays, previewMonth: previewMonth, caps: caps, staffingCheck: staffingCheck, swapImpact: swapImpact, checkCdt: checkCdt, effDays: effDays, eqDays: eqDays, teamRef: teamRef, devFrom: devFrom, hungarian: hungarian, ZERO: ZERO
   };
 });

@@ -109,7 +109,11 @@
 
   function initialCounters() {
     const o = {};
-    state.cfg.agents.forEach(function (a) { o[a.id] = Object.assign(P.ZERO(), state.initial[a.id] || {}); });
+    state.cfg.agents.forEach(function (a) {
+      const ini = state.initial[a.id] || {};
+      // ini : valeurs de départ, à part pour l'équité (écarts de départ, non rapportés aux jours travaillés : P.teamRef)
+      o[a.id] = Object.assign(P.ZERO(), ini, { ini: Object.assign({}, ini) });
+    });
     return o;
   }
   function sortedMonths() { return Object.keys(state.months).sort(); }
@@ -711,7 +715,7 @@
     const st = statsFor(ui.statMonth);
     const reg = state.cfg.agents.filter(function (a) { return !a.renfort; }).map(function (a) { return a.id; });
     const keys = COUNTER_FIELDS.map(function (f) { return f[0]; }).concat(['days', 'weDays']);
-    const rate = function (k) { let s = 0, d = 0; reg.forEach(function (id) { s += st.after[id][k] || 0; d += P.eqDays(st.after[id], state.cfg, k); }); return d ? s / d : 0; };
+    const ref = P.teamRef(st.after, reg, state.cfg, COUNTER_FIELDS.map(function (f) { return f[0]; }));
     const cdtIds = reg.filter(function (id) { return st.after[id].cdtDays > 0; }); // agents ayant été chefs de tour
     const labels = COUNTER_FIELDS.concat([['days', 'Jours travaillés'], ['weDays', 'Jours WE/férié']]);
     let h = '<div class="card"><div class="row"><label>Cumul jusqu\'à la fin de<select id="st-month">' +
@@ -726,7 +730,7 @@
         let cls = '', dv = '';
         const monthV = c[k] - b[k];
         if (!a.renfort && k !== 'days' && k !== 'weDays' && (k !== 'r1' || c.cdtDays > 0)) {
-          const d = (c[k] || 0) - rate(k) * P.eqDays(c, state.cfg, k), thr = k === 'hours' ? 8 : 1;
+          const d = P.devFrom(c, k, ref, state.cfg), thr = k === 'hours' ? 8 : 1;
           dv = (d > 0 ? '+' : '') + num(d);
           if (d >= thr) cls = 'hi'; else if (d <= -thr) cls = 'lo';
         }
