@@ -55,6 +55,16 @@ table.grid td.k-J3 small { color: #d3d9ff; }
 .ico { height: 1.4em; width: auto; vertical-align: middle; }
 .ico-chip { display: inline-flex; align-items: center; background: #2e3a8c; border-radius: 4px; padding: 1px 3px; vertical-align: middle; }
 table.grid td.k-J0 { background: var(--j0); }
+/* demandes depuis la grille : clic sur une case */
+table.grid td[data-cell] { cursor: pointer; }
+table.grid td[data-cell]:hover { box-shadow: inset 0 0 0 2px var(--accent); }
+.cellreq { position: absolute; z-index: 40; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18); max-width: min(560px, calc(100vw - 16px)); }
+.cellreq .cr-head { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+.cellreq .cr-head .x { margin-left: auto; }
+.cellreq .cr-ex { margin-bottom: 8px; padding: 6px 8px; background: var(--abs); border-radius: 6px; font-size: 13px; }
+.cellreq .cr-hint { font-size: 12px; align-self: center; }
+@media (max-width: 640px) { .cellreq { position: fixed; left: 8px !important; right: 8px; top: auto !important; bottom: 8px; max-width: none; } }
+@media print { .cellreq { display: none !important; } }
 /* glisser-déposer pour échanger deux vacations du même jour */
 table.grid td[draggable="true"] { cursor: grab; }
 table.grid td.dd-src { opacity: .45; }

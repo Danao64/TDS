@@ -259,6 +259,7 @@
       '<button class="btn sec" data-act="month-next" title="Mois suivant">▶</button></div>';
   }
   function renderPlanning() {
+    crClose();
     const el = $('#tab-planning');
     const mm = state.months[ui.month];
     let html = '<div class="card"><div class="row">' + monthNavHtml('pl-month') +
@@ -348,15 +349,16 @@
       h += '<tr><td class="sticky"><a href="#" class="ag-link" data-act="open-agent" data-id="' + esc(a.id) + '" title="Voir le planning individuel de ' + esc(a.id) + '">' + esc(a.id) + '</a>' + (a.cdt ? ' <small class="muted">CDT</small>' : '') + (a.renfort ? ' <small class="muted">renf.</small>' : '') + '</td>';
       mm.days.forEach(function (d) {
         const as = d.assign[a.id];
+        const cell = d.role !== 'OFF' ? ' data-cell="' + d.date + '|' + esc(a.id) + '|' + d.role + '|' + Math.max(Object.keys(d.assign).length, 1) + '"' : '';
         if (as) {
           // glisser-déposer : échange avec un autre agent du même jour (J1, J2, J3)
           const dd = ['J1', 'J2', 'J3'].indexOf(d.role) >= 0 && Object.keys(d.assign).length > 1;
           h += '<td class="k-' + as.kind + (d.frozen ? ' frozen' : '') + ((d.lockedAgents && d.lockedAgents[a.id]) || d.locked ? ' lock' : '') + '"' +
-            (dd ? ' draggable="true" data-dd="' + d.date + '|' + esc(a.id) + '"' : '') +
-            ' title="' + esc(P.DAY_TYPE_LABEL[d.dayType]) + (dd ? ' — glisser sur un autre agent du même jour pour échanger' : '') + '"><b class="scr">' + esc(as.slot) + '</b>' + printSlotHtml(as) + '<small>' + P.fmtRange(as.range) + '</small></td>';
+            (dd ? ' draggable="true" data-dd="' + d.date + '|' + esc(a.id) + '"' : '') + cell +
+            ' title="' + esc(P.DAY_TYPE_LABEL[d.dayType]) + (dd ? ' — glisser sur un autre agent du même jour pour échanger' : '') + ' — cliquer pour poser une demande"><b class="scr">' + esc(as.slot) + '</b>' + printSlotHtml(as) + '<small>' + P.fmtRange(as.range) + '</small></td>';
         } else if (d.absent[a.id]) {
-          h += '<td class="abs' + (d.frozen ? ' frozen' : '') + '" title="' + esc(absText(d, a.id)) + '">' + esc(d.absent[a.id]) + '</td>';
-        } else h += '<td class="off' + (d.frozen ? ' frozen' : '') + off(d) + '"></td>';
+          h += '<td class="abs' + (d.frozen ? ' frozen' : '') + '"' + cell + ' title="' + esc(absText(d, a.id)) + ' — cliquer pour voir ou supprimer la demande">' + esc(d.absent[a.id]) + '</td>';
+        } else h += '<td class="off' + (d.frozen ? ' frozen' : '') + off(d) + '"' + cell + (cell ? ' title="Cliquer pour poser une demande"' : '') + '></td>';
       });
       h += '</tr>';
     });
@@ -390,9 +392,10 @@
       h += '<tr><td class="sticky">' + esc(a.id) + (a.cdt ? ' <small class="muted">CDT</small>' : '') + (a.renfort ? ' <small class="muted">renf.</small>' : '') + '</td>';
       days.forEach(function (d) {
         if (d.role === 'OFF') { h += '<td class="off offday"></td>'; return; }
-        if (d.absent[a.id]) { h += '<td class="abs" title="' + esc(absText(d, a.id)) + '">' + esc(d.absent[a.id]) + '</td>'; return; }
-        if (d.unavailable[a.id]) { h += '<td class="off na" title="Indisponible (' + esc(d.unavailable[a.id]) + ')">—</td>'; return; }
-        if (d.avail.indexOf(a.id) < 0) { h += '<td class="off"></td>'; return; } // renfort non disponible
+        const cell = ' data-cell="' + d.date + '|' + esc(a.id) + '|' + d.role + '|' + Math.max(d.avail.length, 1) + '"';
+        if (d.absent[a.id]) { h += '<td class="abs"' + cell + ' title="' + esc(absText(d, a.id)) + ' — cliquer pour voir ou supprimer la demande">' + esc(d.absent[a.id]) + '</td>'; return; }
+        if (d.unavailable[a.id]) { h += '<td class="off na"' + cell + ' title="Indisponible (' + esc(d.unavailable[a.id]) + ')">—</td>'; return; }
+        if (d.avail.indexOf(a.id) < 0) { h += '<td class="off"' + cell + ' title="Cliquer pour poser une demande"></td>'; return; } // renfort non disponible
         const tags = [];
         if (d.renfort[a.id]) tags.push('<span class="tag t-ren" title="Renfort disponible">dispo</span>');
         if (d.fixed[a.id]) tags.push('<span class="tag t-fix" title="Créneau imposé">📌 ' + esc(d.fixed[a.id]) + '</span>');
@@ -401,11 +404,11 @@
           tags.push(p.type === 'VEUT' ? '<span class="tag t-veut" title="Souhaite : ' + esc(v) + '">♥ ' + esc(v) + '</span>' : '<span class="tag t-evite" title="Évite : ' + esc(v) + '">✕ ' + esc(v) + '</span>');
         });
         if (d.cdt[a.id] && !a.cdt) tags.push('<span class="tag t-cdt" title="Chef de tour sur la période (demande)">CDT</span>');
-        h += '<td class="pv pv-' + d.role + '">' + tags.join('') + '</td>';
+        h += '<td class="pv pv-' + d.role + '"' + cell + ' title="Cliquer pour poser une demande">' + tags.join('') + '</td>';
       });
       h += '</tr>';
     });
-    return h + '</tbody></table></div><p class="muted">Case vide teintée = agent disponible ce jour-là · gris = absence (libellé de la demande) · ♥ souhaite / ✕ évite · 📌 créneau imposé · sous le rôle : disponibles / BC, ⚠ effectif insuffisant, sans chef de tour, nuits non couvertes ou quota dépassé.</p>';
+    return h + '</tbody></table></div><p class="muted"><b>Cliquez sur une case</b> pour poser une demande (congé, récup, formation, souhait…) ou supprimer celle du jour. Case vide teintée = agent disponible ce jour-là · gris = absence (libellé de la demande) · ♥ souhaite / ✕ évite · 📌 créneau imposé · sous le rôle : disponibles / BC, ⚠ effectif insuffisant, sans chef de tour, nuits non couvertes ou quota dépassé.</p>';
   }
   /* ---------- Planning individuel : vue, impression, export calendrier (.ics) ---------- */
   const ABS_NAME = { CF: 'Congé fractionné', CYC: 'Congé cycle', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup', FORM: 'Formation', ABS: 'Absence',
@@ -507,7 +510,7 @@
       '<label>Agent A<select id="sw-a"></select></label><label>Agent B<select id="sw-b"></select></label>' +
       '<button class="btn" data-act="swap">Échanger</button><button class="btn sec" data-act="unlock">Déverrouiller A et B</button></div>' +
       '<div id="sw-suggest"></div>' +
-      '<p class="muted">Un échange fige tout le mois ❄ : les plannings individuels déjà diffusés ne bougent plus, même si vous régénérez le mois. Une absence posée après coup ne recalcule que sa journée (bandeau « Demandes posées après coup »). Les vacations des deux agents sont en plus verrouillées 🔒 : si vous dégelez le mois, l\'échange est conservé et le reste est recalculé autour. La vacation complète change d\'agent (N1 🌙 et repas 🍽️ compris).</p><p class="muted"><b>Plus rapide :</b> dans le tableau, faites glisser la case d\'un agent sur celle d\'un autre agent du même jour (J1, J2 ou J3), puis confirmez.</p></div>';
+      '<p class="muted">Un échange fige tout le mois ❄ : les plannings individuels déjà diffusés ne bougent plus, même si vous régénérez le mois. Une absence posée après coup ne recalcule que sa journée (bandeau « Demandes posées après coup »). Les vacations des deux agents sont en plus verrouillées 🔒 : si vous dégelez le mois, l\'échange est conservé et le reste est recalculé autour. La vacation complète change d\'agent (N1 🌙 et repas 🍽️ compris).</p><p class="muted"><b>Demandes :</b> cliquez sur la case d\'un agent pour poser une demande ce jour-là (congé, récup, formation, souhait, créneau imposé…) ou supprimer celle qui y est.</p><p class="muted"><b>Plus rapide :</b> dans le tableau, faites glisser la case d\'un agent sur celle d\'un autre agent du même jour (J1, J2 ou J3), puis confirmez.</p></div>';
   }
   function fillSwap() {
     const mm = state.months[ui.month]; const sel = $('#sw-day'); if (!mm || !sel) return;
@@ -588,6 +591,105 @@
     const src = dragSrc; ddEnd(); dropSwap(src, td.dataset.dd);
   });
   document.addEventListener('dragend', ddEnd);
+
+  /* ---------- Demandes depuis la grille du Planning équipe (Damien, 01/12/2026) ----------
+   * Clic sur la case d'un agent un jour de cycle : petit menu avec les demandes déjà posées ce jour-là (suppression)
+   * et l'ajout d'une demande (type, valeur, jusqu'au, note). Même traitement que dans l'onglet Demandes. */
+  const CR_TYPES = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'FORM', 'ABS', 'VEUT', 'EVITE', 'FIXE', 'CDT'];
+  const CR_LABEL = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup', FORM: 'Formation', ABS: 'Autre absence',
+    VEUT: 'Souhaite', EVITE: 'Évite', FIXE: 'Créneau imposé', CDT: 'Chef de tour', RENFORT: 'Renfort disponible', C: 'Congé' };
+  let cr = null; // case ouverte : { date, id, role, n }
+  function crPop() {
+    let p = $('#cell-req');
+    if (!p) { p = document.createElement('div'); p.id = 'cell-req'; p.className = 'cellreq'; p.hidden = true; document.body.appendChild(p); }
+    return p;
+  }
+  function crClose() { cr = null; const p = $('#cell-req'); if (p) p.hidden = true; }
+  function cellRequests(id, date) { // demandes de l'agent qui couvrent ce jour (congé cycle : tout le cycle)
+    return state.requests.map(function (r, i) { return i; }).filter(function (i) {
+      const r = state.requests[i]; if (r.agent !== id) return false;
+      const sp = P.requestSpan(state.cfg, r);
+      return sp && sp.from <= date && sp.to >= date;
+    });
+  }
+  function reqSummary(r) {
+    const sp = P.requestSpan(state.cfg, r) || { from: r.from, to: r.to };
+    const v = r.value ? ' ' + (PREF_TXT[r.value] || r.value) : '';
+    return (CR_LABEL[r.type] || r.type) + v + (sp.from !== sp.to ? ' du ' + fmtDay(sp.from) + ' au ' + fmtDay(sp.to) : ' le ' + fmtDay(sp.from)) + (r.note ? ' — ' + r.note : '');
+  }
+  function crValueHtml(type) {
+    if (type === 'VEUT' || type === 'EVITE') {
+      return '<label>Quoi<select id="cr-val">' + ['nuit', 'soiree', 'tot', 'tard'].concat(cr.role === 'J0' || P.periodOf(state.cfg, cr.date) === 'option' ? ['j0'] : []).map(function (v) { return '<option value="' + v + '">' + PREF_TXT[v] + '</option>'; }).join('') + '</select></label>';
+    }
+    if (type === 'FIXE') {
+      const opts = cr.role === 'J0' ? ['J0'] : Array.from({ length: Math.max(cr.n, 1) }, function (x, i) { return cr.role + '-' + (i + 1); });
+      return '<label>Créneau<select id="cr-val">' + opts.map(function (v) { return '<option>' + v + '</option>'; }).join('') + '</select></label>';
+    }
+    if (type === 'FORM') return '<label>Code formation<input id="cr-val" size="8" placeholder="ex. GB"></label>';
+    return '';
+  }
+  function crFill() {
+    const p = crPop(), a = state.cfg.agents.find(function (x) { return x.id === cr.id; }) || {};
+    const types = (a.renfort ? ['RENFORT'] : []).concat(CR_TYPES.filter(function (t) { return t !== 'CDT' || !a.cdt; }));
+    const ex = cellRequests(cr.id, cr.date);
+    const type = cr.type && types.indexOf(cr.type) >= 0 ? cr.type : types[0];
+    p.innerHTML = '<div class="cr-head"><b>' + esc(cr.id) + '</b> · ' + fmtDay(cr.date) + ' <span class="muted">(' + cr.role + ')</span><button class="x" data-act="cr-close" title="Fermer">✕</button></div>' +
+      (ex.length ? '<div class="cr-ex">' + ex.map(function (i) {
+        return '<div>' + esc(reqSummary(state.requests[i])) + ' <button class="x" data-act="cr-del" data-i="' + i + '" title="Supprimer cette demande">✕</button></div>';
+      }).join('') + '</div>' : '') +
+      '<div class="row"><label>Nouvelle demande<select id="cr-type">' + types.map(function (t) { return '<option value="' + t + '"' + (t === type ? ' selected' : '') + '>' + CR_LABEL[t] + '</option>'; }).join('') + '</select></label>' +
+      crValueHtml(type) +
+      (type === 'CYC' ? '<span class="muted cr-hint">couvre les 6 jours du cycle</span>' : '<label>Jusqu\'au (inclus)<input type="date" id="cr-to" min="' + cr.date + '" value="' + cr.date + '"></label>') +
+      '<label>Note<input id="cr-note" size="12"></label>' +
+      '<button class="btn" data-act="cr-add">Ajouter</button></div>';
+    $('#cr-type').onchange = function (e) { cr.type = e.target.value; crFill(); };
+  }
+  function crOpen(td) {
+    const f = td.dataset.cell.split('|');
+    cr = { date: f[0], id: f[1], role: f[2], n: +f[3] || 1 };
+    const p = crPop(); crFill(); p.hidden = false;
+    const rc = td.getBoundingClientRect(), vw = document.documentElement.clientWidth, w = p.offsetWidth, h = p.offsetHeight;
+    let left = rc.left, top = rc.bottom + 4;
+    if (left + w > vw - 8) left = Math.max(8, vw - 8 - w);
+    if (top + h > window.innerHeight - 8 && rc.top - h - 4 > 8) top = rc.top - h - 4;
+    p.style.left = (left + window.scrollX) + 'px'; p.style.top = (top + window.scrollY) + 'px';
+    const s = $('#cr-type'); if (s) s.focus();
+  }
+  function crAdd() {
+    if (!cr) return;
+    const type = $('#cr-type').value, vEl = $('#cr-val'), toEl = $('#cr-to');
+    const value = vEl ? vEl.value.trim() : '';
+    let to = toEl && toEl.value ? toEl.value : cr.date; if (to < cr.date) to = cr.date;
+    if (type === 'FORM' && !value) { toast('Indiquez le code de la formation (ex. GB).'); if (vEl) vEl.focus(); return; }
+    pushUndo('ajout d\'une demande de ' + cr.id);
+    const r = { agent: cr.id, from: cr.date, to: to, type: type, value: value, note: $('#cr-note').value.trim(), ts: nextTs(), sent: '' };
+    state.requests.push(r);
+    requestChanged([r]);
+    const bad = requestChecks()[state.requests.length - 1], mm = state.months[ui.month];
+    save(); crClose(); keepScroll(renderPlanning);
+    toast(bad && bad.length ? '⚠ ' + r.agent + ' absent : ' + fmtDay(bad[0].date) + ' (' + bad[0].role + ') ' + bad[0].problems.join(', ') + (bad.length > 1 ? ' — et ' + (bad.length - 1) + ' autre(s) jour(s).' : '.')
+      : 'Demande ajoutée : ' + r.agent + ', ' + reqSummary(r) + (mm && mm.pending ? '. Cliquez sur « Mettre à jour ces journées » pour l\'appliquer.' : mm && mm.stale ? '. Mois à régénérer.' : '.'));
+  }
+  function crDel(i) {
+    const r = state.requests[i]; if (!r) return;
+    const sp = P.requestSpan(state.cfg, r);
+    if (sp && sp.from !== sp.to && !confirm('Supprimer la demande de ' + r.agent + ' : ' + reqSummary(r) + ' ?')) return;
+    pushUndo('suppression d\'une demande de ' + r.agent);
+    requestChanged([r]); state.requests.splice(i, 1);
+    save(); crClose(); keepScroll(renderPlanning);
+    toast('Demande supprimée : ' + r.agent + ', ' + reqSummary(r) + '.');
+  }
+  document.addEventListener('click', function (e) {
+    const p = $('#cell-req');
+    if (p && !p.hidden && !p.contains(e.target) && !e.target.closest('td[data-cell]')) crClose();
+    const td = e.target.closest('#tab-planning td[data-cell]'); if (!td || e.target.closest('a,button,input')) return;
+    crOpen(td);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (!cr) return;
+    if (e.key === 'Escape') crClose();
+    else if (e.key === 'Enter' && e.target.closest && e.target.closest('#cell-req') && e.target.tagName !== 'BUTTON') { e.preventDefault(); crAdd(); }
+  });
   function bindPlanning() {
     const m = $('#pl-month'); if (m) m.onchange = function () { if (m.value) { ui.month = m.value; renderPlanning(); } };
     const sw = $('#sw-day'); if (sw) { sw.onchange = fillSwap; fillSwap(); $('#sw-a').onchange = suggestSwaps; }
@@ -1164,6 +1266,9 @@
       case 'export-xlsx': exportXlsx(); break;
       case 'print-pdf': printPlanning(); break;
       case 'swap': doSwap(false); break;
+      case 'cr-add': crAdd(); break;
+      case 'cr-del': crDel(+t.dataset.i); break;
+      case 'cr-close': crClose(); break;
       case 'unlock': doSwap(true); break;
       case 'req-add': pushUndo('ajout d\'une demande'); state.requests.push({ agent: ids()[0] || '', from: ui.month + '-01', to: ui.month + '-01', type: 'CF', value: '', note: '', ts: nextTs(), sent: '' }); requestChanged([state.requests[state.requests.length - 1]]); save(); renderRequests(); break;
       case 'req-del': pushUndo('suppression d\'une demande de ' + (state.requests[+t.dataset.i] || {}).agent); requestChanged([state.requests[+t.dataset.i]]); state.requests.splice(+t.dataset.i, 1); save(); renderRequests(); break;
