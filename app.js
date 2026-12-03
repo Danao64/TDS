@@ -7,7 +7,7 @@
   const FIRST_MONTH = '2027-01', FIRST_DAY = '2027-01-01';
   const MONTHS_FR = ['JANVIER', 'FÉVRIER', 'MARS', 'AVRIL', 'MAI', 'JUIN', 'JUILLET', 'AOÛT', 'SEPTEMBRE', 'OCTOBRE', 'NOVEMBRE', 'DÉCEMBRE'];
   const DOW = ['Di', 'Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa'];
-  const TYPES = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup (non précisée)', FORM: 'Formation (valeur : code, ex. GB)', ABS: 'Autre absence', RENFORT: 'Renfort disponible', VEUT: 'Souhaite', EVITE: 'Évite', FIXE: 'Créneau imposé', CDT: 'Chef de tour (sur la période)' };
+  const TYPES = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup (non précisée)', FORM: 'Formation (valeur : code, ex. GB)', ABS: 'Autre absence', AM: 'Arrêt maladie', RENFORT: 'Renfort disponible', VEUT: 'Souhaite', EVITE: 'Évite', FIXE: 'Créneau imposé', CDT: 'Chef de tour (sur la période)' };
   const COUNTER_FIELDS = [['hours', 'Heures'], ['nights', 'Nuits'], ['n1', 'N1 🌙'], ['meal', 'Repas 🍽️'], ['evenings', 'Soirées J3'], ['nightWE', 'Nuits WE/férié'], ['j0', 'J0'], ['r1', '-1 CDT']];
 
   /* ---------- État ---------- */
@@ -197,15 +197,16 @@
   }
   function hoursMoved(it) { return !!(it.before && it.after && it.before.range && it.after.range && it.before.range !== it.after.range); }
   // Recalcule, dans l'ordre, les seules journées des mois générés que les demandes ne reflètent plus.
-  function updatePendingDays() {
+  function updatePendingDays(opt) {
+    opt = opt || {};
     const pend = pendingMonths(); if (!pend.length) return;
-    pushUndo('mise à jour des journées après une demande');
+    if (!opt.noUndo) pushUndo('mise à jour des journées après une demande');
     const log = [];
     try {
       pend.forEach(function (m) {
         const mm = state.months[m];
         const hist = daysBefore(m).filter(function (x) { return x.date >= P.addDays(P.monthRange(m)[0], -8); });
-        const r = P.updateDays(state.cfg, state.requests, countersBefore(m), m, mm.days, hist);
+        const r = P.updateDays(state.cfg, state.requests, countersBefore(m), m, mm.days, hist, { stable: !!mm.published }); // TDS publié : le moins de changements possible
         delete mm.pending;
         if (!r.result) return;
         mm.days = r.result.days; mm.warnings = r.result.warnings;
@@ -214,8 +215,12 @@
       });
       state.changeLog = (state.changeLog || []).concat(log);
       state.genSinceBackup = true;
-      save(); render();
-      toast(log.length ? log.length + ' journée(s) recalculée(s) : vérifiez les changements de vacation à communiquer (encadré en haut).' : 'Aucune journée à modifier : le planning correspond déjà aux demandes.');
+      save(); keepScroll(render);
+      const warn = opt.warn ? '<p class="bad">⚠ ' + opt.warn.map(function (b) { return esc(fmtDay(b.date) + ' (' + b.role + ') : ' + b.problems.join(', ')); }).join('<br>') + '</p>' : '';
+      if (log.length) showModal(opt.title || 'Vacations modifiées', warn + '<p>Changements de vacations à communiquer aux agents concernés :</p>' + changesHtml(log) +
+        '<p class="muted">Ces changements restent affichés en haut de page jusqu\'à « ✓ Agents prévenus ».</p>');
+      else if (opt.title) showModal(opt.title, warn + '<p>Aucune vacation d\'un autre agent ne change.</p>');
+      else toast('Aucune journée à modifier : le planning correspond déjà aux demandes.');
     } catch (e) { save(); render(); toast('Erreur : ' + e.message); }
   }
   function exportBackup() {
@@ -265,6 +270,8 @@
     let html = '<div class="card"><div class="row">' + monthNavHtml('pl-month') +
       '<button class="btn" data-act="generate">' + (mm ? 'Régénérer le mois' : 'Générer le mois') + '</button>';
     if (mm) {
+      html += mm.published ? '<span class="pub-badge" title="Mois figé ; échanges et absences restent possibles">✓ TDS publié le ' + fmtDate(mm.published) + '</span><button class="btn sec" data-act="unpublish">Annuler la publication</button>'
+        : '<button class="btn pub" data-act="publish" title="Fige tout le mois affiché ; échanges et absences restent possibles">📢 TDS Publié</button>';
       html += '<button class="btn sec" data-act="export-csv">Export CSV</button><button class="btn sec" data-act="export-xlsx">Export Excel</button><button class="btn sec" data-act="print-pdf">📄 Exporter en PDF</button><button class="btn sec danger" data-act="clear-month">🗑 Effacer ce mois</button>';
     }
     html += '</div></div>'; // encadré réduit à la ligne de boutons (choix du mois, génération, exports)
@@ -300,6 +307,7 @@
     window.scrollTo(0, y);
   }
   function setFrozen(pred, on) {
+    if (!on && isPublished(ui.month) && !confirm('Le TDS de ce mois est publié : dégeler des journées permettra à une régénération de les modifier. Continuer ?')) return 0;
     pushUndo(on ? 'gel de journées' : 'dégel de journées');
     const mm = state.months[ui.month]; let n = 0;
     mm.days.forEach(function (d) { if (d.role !== 'OFF' && pred(d) && !!d.frozen !== on) { d.frozen = on; n++; } });
@@ -411,7 +419,7 @@
     return h + '</tbody></table></div><p class="muted"><b>Cliquez sur une case</b> pour poser une demande (congé, récup, formation, souhait…) ou supprimer celle du jour. Case vide teintée = agent disponible ce jour-là · gris = absence (libellé de la demande) · ♥ souhaite / ✕ évite · 📌 créneau imposé · sous le rôle : disponibles / BC, ⚠ effectif insuffisant, sans chef de tour, nuits non couvertes ou quota dépassé.</p>';
   }
   /* ---------- Planning individuel : vue, impression, export calendrier (.ics) ---------- */
-  const ABS_NAME = { CF: 'Congé fractionné', CYC: 'Congé cycle', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup', FORM: 'Formation', ABS: 'Absence',
+  const ABS_NAME = { CF: 'Congé fractionné', CYC: 'Congé cycle', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup', FORM: 'Formation', ABS: 'Absence', AM: 'Arrêt maladie',
     C: 'Congé' }; // C : anciens plannings
   function absText(d, id) { // libellé complet d'une absence (formation : « Formation GB »)
     const code = d.absent[id], type = (d.absentType && d.absentType[id]) || code;
@@ -595,8 +603,9 @@
   /* ---------- Demandes depuis la grille du Planning équipe (Damien, 01/12/2026) ----------
    * Clic sur la case d'un agent un jour de cycle : petit menu avec les demandes déjà posées ce jour-là (suppression)
    * et l'ajout d'une demande (type, valeur, jusqu'au, note). Même traitement que dans l'onglet Demandes. */
-  const CR_TYPES = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'FORM', 'ABS', 'VEUT', 'EVITE', 'FIXE', 'CDT'];
-  const CR_LABEL = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup', FORM: 'Formation', ABS: 'Autre absence',
+  const CR_TYPES = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'FORM', 'AM', 'ABS', 'VEUT', 'EVITE', 'FIXE', 'CDT'];
+  const CR_PUBLISHED = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'FORM', 'AM', 'ABS']; // mois publié : absences seulement
+  const CR_LABEL = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup', FORM: 'Formation', ABS: 'Autre absence', AM: 'Arrêt maladie',
     VEUT: 'Souhaite', EVITE: 'Évite', FIXE: 'Créneau imposé', CDT: 'Chef de tour', RENFORT: 'Renfort disponible', C: 'Congé' };
   let cr = null; // case ouverte : { date, id, role, n }
   function crPop() {
@@ -630,7 +639,8 @@
   }
   function crFill() {
     const p = crPop(), a = state.cfg.agents.find(function (x) { return x.id === cr.id; }) || {};
-    const types = (a.renfort ? ['RENFORT'] : []).concat(CR_TYPES.filter(function (t) { return t !== 'CDT' || !a.cdt; }));
+    const pub = isPublished(ui.month);
+    const types = pub ? CR_PUBLISHED.slice() : (a.renfort ? ['RENFORT'] : []).concat(CR_TYPES.filter(function (t) { return t !== 'CDT' || !a.cdt; }));
     const ex = cellRequests(cr.id, cr.date);
     const type = cr.type && types.indexOf(cr.type) >= 0 ? cr.type : types[0];
     p.innerHTML = '<div class="cr-head"><b>' + esc(cr.id) + '</b> · ' + fmtDay(cr.date) + ' <span class="muted">(' + cr.role + ')</span><button class="x" data-act="cr-close" title="Fermer">✕</button></div>' +
@@ -641,7 +651,8 @@
       crValueHtml(type) +
       (type === 'CYC' ? '<span class="muted cr-hint">couvre les 6 jours du cycle</span>' : '<label>Jusqu\'au (inclus)<input type="date" id="cr-to" min="' + cr.date + '" value="' + cr.date + '"></label>') +
       '<label>Note<input id="cr-note" size="12"></label>' +
-      '<button class="btn" data-act="cr-add">Ajouter</button></div>';
+      '<button class="btn" data-act="cr-add">Ajouter</button></div>' +
+      (pub ? '<p class="muted cr-hint">TDS publié : seules les absences peuvent être posées ici (quotas alpha / bêta contrôlés) ; les vacations modifiées s\'afficheront.</p>' : '');
     $('#cr-type').onchange = function (e) { cr.type = e.target.value; crFill(); };
   }
   function crOpen(td) {
@@ -666,6 +677,17 @@
     state.requests.push(r);
     requestChanged([r]);
     const bad = requestChecks()[state.requests.length - 1], mm = state.months[ui.month];
+    if (mm && mm.published && DAY_TYPES.indexOf(type) >= 0) {
+      // TDS publié : congé / récup refusés si le quota alpha / bêta ou l'effectif ne le permet pas (sauf confirmation) ;
+      // un arrêt maladie est toujours posé (imprévu), avec les éventuels problèmes dans la fenêtre
+      if (bad && bad.length && type !== 'AM' && !confirm('⚠ Cette demande pose problème :\n\n' + bad.map(function (b) { return fmtDay(b.date) + ' (' + b.role + ') : ' + b.problems.join(', '); }).join('\n') +
+        '\n\nLe TDS est publié. Poser quand même cette demande ?')) {
+        undo(); crClose(); toast('Demande non posée.'); return;
+      }
+      crClose();
+      updatePendingDays({ noUndo: true, title: 'Demande posée : ' + r.agent + ', ' + reqSummary(r), warn: bad && bad.length ? bad : null });
+      return;
+    }
     save(); crClose(); keepScroll(renderPlanning);
     toast(bad && bad.length ? '⚠ ' + r.agent + ' absent : ' + fmtDay(bad[0].date) + ' (' + bad[0].role + ') ' + bad[0].problems.join(', ') + (bad.length > 1 ? ' — et ' + (bad.length - 1) + ' autre(s) jour(s).' : '.')
       : 'Demande ajoutée : ' + r.agent + ', ' + reqSummary(r) + (mm && mm.pending ? '. Cliquez sur « Mettre à jour ces journées » pour l\'appliquer.' : mm && mm.stale ? '. Mois à régénérer.' : '.'));
@@ -676,6 +698,7 @@
     if (sp && sp.from !== sp.to && !confirm('Supprimer la demande de ' + r.agent + ' : ' + reqSummary(r) + ' ?')) return;
     pushUndo('suppression d\'une demande de ' + r.agent);
     requestChanged([r]); state.requests.splice(i, 1);
+    if (isPublished(ui.month) && pendingMonths().length) { crClose(); updatePendingDays({ noUndo: true, title: 'Demande supprimée : ' + r.agent + ', ' + reqSummary(r) }); return; }
     save(); crClose(); keepScroll(renderPlanning);
     toast('Demande supprimée : ' + r.agent + ', ' + reqSummary(r) + '.');
   }
@@ -686,10 +709,55 @@
     crOpen(td);
   });
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && $('#modal') && !$('#modal').hidden) { closeModal(); return; }
     if (!cr) return;
     if (e.key === 'Escape') crClose();
     else if (e.key === 'Enter' && e.target.closest && e.target.closest('#cell-req') && e.target.tagName !== 'BUTTON') { e.preventDefault(); crAdd(); }
   });
+
+  /* ---------- Fenêtre (pop-up) : changements de vacations à communiquer ---------- */
+  function showModal(title, html) {
+    let m = $('#modal');
+    if (!m) { m = document.createElement('div'); m.id = 'modal'; m.className = 'modal-bg'; document.body.appendChild(m); }
+    m.innerHTML = '<div class="modal" role="dialog" aria-modal="true"><h2>' + esc(title) + '</h2>' + html +
+      '<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-act="modal-close">OK</button></div></div>';
+    m.hidden = false;
+    const b = $('#modal [data-act="modal-close"]'); if (b) b.focus();
+  }
+  function closeModal() { const m = $('#modal'); if (m) m.hidden = true; }
+  function changesHtml(log) {
+    return log.map(function (c) {
+      return '<div class="chg"><b>' + esc(fmtDayLong(c.date)) + ' (' + esc(c.role) + ')</b><ul>' + c.items.map(function (it) {
+        return '<li><b>' + esc(it.id) + '</b> : ' + esc(changeText(it.before)) + ' → <b>' + esc(changeText(it.after)) + '</b>' + (hoursMoved(it) ? ' <span class="deg">(horaires modifiés)</span>' : '') + '</li>';
+      }).join('') + '</ul></div>';
+    }).join('');
+  }
+  function fmtDate(k) { return k.slice(8, 10) + '/' + k.slice(5, 7) + '/' + k.slice(0, 4); }
+  /* ---------- TDS publié (Damien, 03/12/2026) : le mois affiché est figé en entier ; on peut encore échanger des
+   * vacations d'un même jour et poser congé, récup ou arrêt maladie (contrôle alpha / bêta) ; les vacations des
+   * autres agents qui changent ce jour-là s'affichent dans une fenêtre. ---------- */
+  function isPublished(m) { return !!(state.months[m] && state.months[m].published); }
+  function publishMonth() {
+    const mm = state.months[ui.month]; if (!mm) return;
+    const label = monthLabel(ui.month).toLowerCase();
+    if (!confirm('Publier le TDS de ' + label + ' ?\n\nToutes les journées du mois seront figées ❄ : une régénération ne les modifie plus.\n\n' +
+      'Vous pourrez encore échanger des vacations entre deux agents d\'un même jour, et poser un congé, une récup ou un arrêt maladie en cliquant sur une case (contrôle des quotas alpha / bêta). Les changements de vacations des autres agents ce jour-là s\'afficheront dans une fenêtre.')) return;
+    pushUndo('publication du TDS de ' + label);
+    let n = 0;
+    mm.days.forEach(function (d) { if (d.role !== 'OFF' && !d.frozen) { d.frozen = true; n++; } });
+    mm.published = P.toKey(new Date());
+    state.genSinceBackup = true;
+    save(); keepScroll(renderPlanning);
+    toast('TDS de ' + label + ' publié' + (n ? ' : ' + n + ' journée(s) figée(s).' : '.'));
+  }
+  function unpublishMonth() {
+    const mm = state.months[ui.month]; if (!mm) return;
+    if (!confirm('Annuler la publication du TDS de ' + monthLabel(ui.month).toLowerCase() + ' ?\n\nLes journées restent figées ❄ ; utilisez « Tout dégeler » pour pouvoir le régénérer librement.')) return;
+    pushUndo('annulation de la publication');
+    delete mm.published;
+    save(); keepScroll(renderPlanning);
+    toast('Publication annulée.');
+  }
   function bindPlanning() {
     const m = $('#pl-month'); if (m) m.onchange = function () { if (m.value) { ui.month = m.value; renderPlanning(); } };
     const sw = $('#sw-day'); if (sw) { sw.onchange = fillSwap; fillSwap(); $('#sw-a').onchange = suggestSwaps; }
@@ -712,6 +780,7 @@
   }
   function generate() {
     if (ui.month < FIRST_MONTH) { toast('Le planning commence en janvier 2027.'); return; }
+    if (isPublished(ui.month) && !confirm('Le TDS de ' + monthLabel(ui.month).toLowerCase() + ' est publié. Régénérer quand même ? (les journées figées ❄ sont conservées)')) return;
     pushUndo((state.months[ui.month] ? 'régénération de ' : 'génération de ') + monthLabel(ui.month).toLowerCase());
     try {
       const nFrozen = generateFor(ui.month);
@@ -725,7 +794,7 @@
     const nFrozen = mm.days.filter(function (d) { return d.frozen; }).length;
     const nLocked = mm.days.filter(function (d) { return Object.keys(d.lockedAgents || {}).length || d.locked; }).length;
     const later = sortedMonths().filter(function (m) { return m > ui.month; });
-    const msg = 'Effacer le planning de ' + label + ' ?\n\n' +
+    const msg = (mm.published ? '⚠ Ce TDS est PUBLIÉ.\n\n' : '') + 'Effacer le planning de ' + label + ' ?\n\n' +
       'Seront supprimés : toutes les vacations du mois' + (nFrozen ? ', ' + nFrozen + ' journée(s) figée(s)' : '') + (nLocked ? ', les échanges de ' + nLocked + ' journée(s)' : '') + '. ' +
       'Les demandes et les paramètres sont conservés.' +
       (later.length ? '\n\nLes mois suivants (' + later.map(monthLabel).join(', ').toLowerCase() + ') seront à régénérer.' : '') +
@@ -1269,11 +1338,14 @@
       case 'cr-add': crAdd(); break;
       case 'cr-del': crDel(+t.dataset.i); break;
       case 'cr-close': crClose(); break;
+      case 'publish': publishMonth(); break;
+      case 'unpublish': unpublishMonth(); break;
+      case 'modal-close': closeModal(); break;
       case 'unlock': doSwap(true); break;
       case 'req-add': pushUndo('ajout d\'une demande'); state.requests.push({ agent: ids()[0] || '', from: ui.month + '-01', to: ui.month + '-01', type: 'CF', value: '', note: '', ts: nextTs(), sent: '' }); requestChanged([state.requests[state.requests.length - 1]]); save(); renderRequests(); break;
       case 'req-del': pushUndo('suppression d\'une demande de ' + (state.requests[+t.dataset.i] || {}).agent); requestChanged([state.requests[+t.dataset.i]]); state.requests.splice(+t.dataset.i, 1); save(); renderRequests(); break;
       case 'req-clear': if (confirm('Supprimer toutes les demandes ?')) { pushUndo('suppression de toutes les demandes'); requestChanged(state.requests.slice()); state.requests = []; save(); renderRequests(); } break;
-      case 'update-days': updatePendingDays(); break;
+      case 'update-days': updatePendingDays({ title: 'Journées mises à jour' }); break;
       case 'ack-change': state.changeLog.splice(+t.dataset.i, 1); save(); renderNotice(); break;
       case 'regen-stale': regenStale(); break;
       case 'undo': undo(); break;
@@ -1302,6 +1374,7 @@
   document.addEventListener('change', function (e) {
     const t = e.target.closest && e.target.closest('input[data-freeze]'); if (!t) return;
     const d = state.months[ui.month].days.find(function (x) { return x.date === t.dataset.freeze; });
+    if (!t.checked && isPublished(ui.month) && !confirm('Le TDS de ce mois est publié : dégeler le ' + fmtDay(d.date) + ' permettra à une régénération de le modifier. Continuer ?')) { t.checked = true; return; }
     pushUndo((t.checked ? 'gel du ' : 'dégel du ') + fmtDay(d.date));
     d.frozen = t.checked; save(); keepScroll(renderPlanning);
   });

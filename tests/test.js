@@ -204,6 +204,27 @@ all.filter(d => d.role === 'J3').forEach(d => {
     assert.deepStrictEqual(back.dates, [d.date]);
     assert(back.result.days.find(x => x.date === d.date).assign.A3);
   });
+  // TDS publié (stable) : mêmes vacations redistribuées pour changer le moins d'agents possible
+  {
+    const days = JSON.parse(JSON.stringify(all.filter(d => d.date.startsWith(month))));
+    days.forEach(d => { if (d.role !== 'OFF') d.frozen = true; });
+    let nStable = 0, nFree = 0, nDays = 0;
+    days.filter(x => ['J1', 'J2', 'J3'].includes(x.role) && x.assign.A3 && Object.keys(x.assign).length >= 5).forEach(d => {
+      const rq = requests.concat([{ agent: 'A3', from: d.date, to: d.date, type: 'RS' }]);
+      const free = P.updateDays(cfg, rq, base, month, days, h), st = P.updateDays(cfg, rq, base, month, days, h, { stable: true });
+      const others = r => r.changes[0].items.filter(it => it.id !== 'A3').length;
+      assert(others(st) <= others(free), 'stable ' + d.date);
+      nStable += others(st); nFree += others(free); nDays++;
+      const nd = st.result.days.find(x => x.date === d.date), r1 = Object.keys(nd.assign).find(i => nd.assign[i].rank === 1);
+      if (Object.keys(nd.assign).some(i => nd.cdt[i])) assert(nd.cdt[r1], 'rang 1 CDT ' + d.date);
+      // mêmes vacations, simplement redistribuées
+      const sl = x => Object.values(x.assign).map(a => a.slot + (a.n1 ? 'N' : '') + (a.meal ? 'M' : '')).sort().join();
+      assert.strictEqual(sl(nd), sl(free.result.days.find(x => x.date === d.date)));
+    });
+    assert(nDays > 3 && nStable < nFree, 'la redistribution doit réduire les changements : ' + nStable + ' / ' + nFree);
+    console.log('TDS publié : OK — agents touchés par une absence posée après coup', nStable, 'au lieu de', nFree, 'sur', nDays, 'journées');
+  }
+
   console.log('demande après coup : OK (seule la journée posée est recalculée, changements de vacation listés)');
 }
 
@@ -513,6 +534,18 @@ all.filter(d => d.role === 'J3').forEach(d => {
   }
   assert.strictEqual(allNights, 0, 'agent de nuit à toutes ses J3 présentes');
   console.log('nuits / présence : OK — 4 J3 présents → 2 nuits (3 sans la règle), jamais toutes les J3 présentes de nuit');
+}
+
+// ---- arrêt maladie (AM) : absence affichée « AM », hors quotas alpha / bêta, sans effet sur la règle « pas de J0 la veille »
+{
+  assert.strictEqual(P.requestSpan(cfg, { agent: 'A2', from: '2027-03-01', type: 'arrêt maladie' }).type, 'AM');
+  assert(P.ABSENCE_TYPES.includes('AM'));
+  const res = P.generateMonth(cfg, [{ agent: 'A2', from: '2027-03-01', to: '2027-03-03', type: 'AM' }], {}, '2027-03', null, []);
+  const d = res.days.find(x => x.date === '2027-03-02');
+  assert.strictEqual(d.absent.A2, 'AM'); assert.strictEqual(d.absentType.A2, 'AM'); assert(!d.assign.A2);
+  const q = P.quotaCheck(cfg, '2027-03-02', 'J1', 'weekday', ['AM']), q2 = P.quotaCheck(cfg, '2027-03-02', 'J1', 'weekday', ['CF']);
+  assert.strictEqual(q.used, 0, 'AM hors quota'); assert.strictEqual(q2.used, 1);
+  console.log('arrêt maladie : OK (AM affiché, hors quotas)');
 }
 
 // ---- aperçu d'un mois non généré : structure du cycle et demandes

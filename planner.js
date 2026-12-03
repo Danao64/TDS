@@ -303,6 +303,7 @@
     rec: 'REC', recup: 'REC', rcp: 'REC', recuperation: 'REC',
     form: 'FORM', formation: 'FORM',
     abs: 'ABS', absence: 'ABS', autre: 'ABS', indispo: 'ABS',
+    am: 'AM', maladie: 'AM', 'arret maladie': 'AM', arret: 'AM',
     renfort: 'RENFORT',
     veut: 'VEUT', souhait: 'VEUT', souhaite: 'VEUT',
     evite: 'EVITE', evitement: 'EVITE',
@@ -310,11 +311,12 @@
     cdt: 'CDT', 'chef de tour': 'CDT', chef: 'CDT'
   };
   function normalizeType(t) { return TYPE_ALIASES[normValue(t)] || null; }
-  const ABSENCE_TYPES = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'REC', 'FORM', 'ABS'];
+  // AM = arrêt maladie (Damien, 03/12/2026) : absence imprévue, hors quotas alpha / bêta et hors règle « pas de J0 la veille »
+  const ABSENCE_TYPES = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'REC', 'FORM', 'ABS', 'AM'];
   // Congés et récups : pas de J0 la veille (règle souple, Damien 26/11/2026)
   const LEAVE_TYPES = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'REC'];
   // Libellé affiché dans le planning (une formation affiche son code, ex. « GB »)
-  const ABSENCE_CODE = { CF: 'CF', CYC: 'Cyc', RS: 'RS', RMT: 'RMT', RPT: 'RPT', REC: 'REC', FORM: 'FORM', ABS: 'ABS' };
+  const ABSENCE_CODE = { CF: 'CF', CYC: 'Cyc', RS: 'RS', RMT: 'RMT', RPT: 'RPT', REC: 'REC', FORM: 'FORM', ABS: 'ABS', AM: 'AM' };
   function absenceLabel(type, value) {
     const v = String(value || '').trim();
     return type === 'FORM' && v ? v : ABSENCE_CODE[type] || type;
@@ -942,7 +944,34 @@
    * Renvoie { dates, changes, result } : result = nouveau mois (null si rien à faire),
    * changes = [{ date, role, items: [{ id, before, after }] }] avec before / after = vacation ({slot, range, n1, meal}),
    * { absent: libellé } ou null. */
-  function updateDays(cfg, requests, base, month, days, history) {
+  /* TDS publié (opts.stable) : les journées recalculées gardent les mêmes vacations (horaires, N1, repas) mais on les
+   * redistribue entre les agents présents pour changer le moins de monde possible : un agent garde sa vacation si elle
+   * existe encore, sinon ses horaires ; à égalité, le choix du moteur (équité) l'emporte. Rang 1 réservé à un chef de
+   * tour présent, vacations verrouillées 🔒 intouchables. */
+  function stabilizeDay(o, d, cfg) {
+    if (!o || (d.role !== 'J1' && d.role !== 'J2' && d.role !== 'J3')) return;
+    const ids = Object.keys(d.assign), slots = ids.map(function (id) { return d.assign[id]; });
+    if (ids.length < 2) return;
+    const nc = cfg.nightCount, cdtHere = ids.some(function (id) { return d.cdt && d.cdt[id]; });
+    const cost = ids.map(function (id) {
+      const old = o.assign && o.assign[id];
+      return slots.map(function (s, j) {
+        if (d.lockedAgents && d.lockedAgents[id] && ids[j] !== id) return 1e6;
+        if (s.rank === 1 && cdtHere && !(d.cdt && d.cdt[id])) return 1e6;
+        let c = ids[j] === id ? 0 : 0.1; // à égalité : choix du moteur
+        if (!old) return c;
+        const sameFlags = !!old.n1 === !!s.n1 && !!old.meal === !!s.meal;
+        if (old.range === s.range && old.rank === s.rank && sameFlags) return c;
+        if (old.range === s.range && (old.rank <= nc) === (s.rank <= nc) && sameFlags) return c + 1; // même horaire, autre libellé
+        return c + 10;
+      });
+    });
+    const pick = hungarian(cost), na = {};
+    pick.forEach(function (j, i) { na[ids[i]] = Object.assign({}, slots[j]); });
+    d.assign = na;
+  }
+  function updateDays(cfg, requests, base, month, days, history, opts) {
+    opts = opts || {};
     const keep = function (o) { const p = {}; days.forEach(function (d) { p[d.date] = Object.assign({}, d, { frozen: o(d) }); }); return p; };
     const sim = generateMonth(cfg, requests, base, month, keep(function () { return true; }), history);
     const dates = sim.days.filter(function (d) { return d.drift; }).map(function (d) { return d.date; });
@@ -954,6 +983,7 @@
       const o = orig[d.date];
       if (o && o.frozen) d.frozen = true; else delete d.frozen;
       delete d.drift;
+      if (opts.stable && todo.has(d.date)) stabilizeDay(o, d, cfg);
     });
     const state = function (d, id) {
       if (d.assign[id]) { const a = d.assign[id]; return { slot: a.slot, range: a.range, n1: !!a.n1, meal: !!a.meal }; }
