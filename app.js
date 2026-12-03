@@ -8,7 +8,7 @@
   const MONTHS_FR = ['JANVIER', 'FÉVRIER', 'MARS', 'AVRIL', 'MAI', 'JUIN', 'JUILLET', 'AOÛT', 'SEPTEMBRE', 'OCTOBRE', 'NOVEMBRE', 'DÉCEMBRE'];
   const DOW = ['Di', 'Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa'];
   const TYPES = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup (non précisée)', FORM: 'Formation (valeur : code, ex. GB)', ABS: 'Autre absence', AM: 'Arrêt maladie', RENFORT: 'Renfort disponible', VEUT: 'Souhaite', EVITE: 'Évite', FIXE: 'Créneau imposé', CDT: 'Chef de tour (sur la période)' };
-  const COUNTER_FIELDS = [['hours', 'Heures'], ['nights', 'Nuits'], ['n1', 'N1 🌙'], ['meal', 'Repas 🍽️'], ['evenings', 'Soirées J3'], ['nightWE', 'Nuits WE/férié'], ['j0', 'J0'], ['r1', '-1 CDT']];
+  const COUNTER_FIELDS = [['hours', 'Heures'], ['nights', 'Nuits'], ['n1', 'N1 🌙'], ['meal', 'Repas 🍽️'], ['evenings', 'Soirées J3'], ['nightWE', 'Nuits WE/férié'], ['j0', 'J0'], ['r1', 'CDT']];
 
   /* ---------- État ---------- */
   function defaultState() {
@@ -911,7 +911,7 @@
     if (!ui.statMonth || !state.months[ui.statMonth]) ui.statMonth = months[months.length - 1];
     let h = '<div class="card"><div class="row"><label>Cumul jusqu\'à la fin de<select id="st-month">' +
       months.map(function (m) { return '<option' + (m === ui.statMonth ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label></div>' +
-      '<p class="muted">Cumul = compteurs initiaux + tous les mois générés jusqu\'au mois choisi (pas de remise à zéro au 1er janvier). Sous chaque valeur : « ce mois » et l\'écart au taux d\'équipe rapporté aux jours travaillés (rouge = trop chargé, bleu = moins chargé). « -1 CDT » : J1-1, J2-1, J3-1 tenus par chaque chef de tour, répartis entre chefs de tour au prorata de leurs jours travaillés en tant que chef de tour.</p></div>';
+      '<p class="muted">Cumul = compteurs initiaux + tous les mois générés jusqu\'au mois choisi (pas de remise à zéro au 1er janvier). Sous chaque valeur : « ce mois » et l\'écart au taux d\'équipe rapporté aux jours travaillés (rouge = trop chargé, bleu = moins chargé). « CDT » : J1-1, J2-1, J3-1 tenus par chaque chef de tour, répartis entre chefs de tour au prorata de leurs jours travaillés en tant que chef de tour.</p></div>';
     el.innerHTML = h + '<div class="card" style="overflow:auto">' + statsTableHtml(ui.statMonth) + '</div>';
     $('#st-month').onchange = function (e) { ui.statMonth = e.target.value; renderStats(); };
   }
@@ -941,7 +941,7 @@
       h += '<td>' + c.prefOk + ' / ' + c.prefKo + '</td><td>' + c.absDays + '</td></tr>';
     });
     // Taux moyen par agent : moyenne des agents hors renforts (cumul, et « ce mois » en dessous)
-    // (« -1 CDT » : moyenne des seuls chefs de tour)
+    // (« CDT » : moyenne des seuls chefs de tour)
     const avg = function (k, src) { const g = k === 'r1' ? cdtIds : reg; return g.length ? g.reduce(function (s, id) { return s + (src[id][k] || 0); }, 0) / g.length : 0; };
     h += '<tr class="avg"><td><i>Taux moyen par agent</i></td>' + keys.map(function (k) {
       return '<td>' + num(avg(k, st.after)) + '<small>ce mois ' + num(avg(k, st.after) - avg(k, st.before)) + '</small></td>';
