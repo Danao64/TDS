@@ -115,6 +115,7 @@ table.grid input[type=checkbox] { width: auto; margin: 0; cursor: pointer; }
 
 .month-banner { text-align: center; font-weight: 700; font-size: 20px; letter-spacing: .12em; padding: 10px 12px; margin-bottom: 8px; border-radius: 8px; background: var(--accent); color: #fff; }
 .print-legend { display: none; }
+.print-stats { display: none; }
 .deg { color: var(--warn); font-weight: 700; }
 .notice.changes ul { margin: 4px 0 0; padding-left: 18px; }
 .notice.changes li { margin: 1px 0; }
@@ -177,4 +178,14 @@ table.grid td .sym .ico + .ico { margin-left: 3px; }
   body.print-agent .agent-card .muted { font-size: 10px; }
   body.print-agent table.agent-list { font-size: 11px; }
   .print-legend { display: block; margin: 5px 0 0; font-size: 7px; color: #333; }
+  /* statistiques cumulées sous la grille (moitié basse de la page paysage) */
+  .print-stats { display: block; margin-top: 6px; break-inside: avoid; page-break-inside: avoid; }
+  .print-stats h3 { margin: 0 0 3px; font-size: 10px; color: var(--accent); }
+  .print-stats table.stats { table-layout: fixed; border-collapse: collapse; }
+  .print-stats table.stats th, .print-stats table.stats td { padding: 1px 3px; font-size: 7.5px; line-height: 1.15; border-bottom: 1px solid #bbb; }
+  .print-stats table.stats th { font-size: 7px; background: #eef1f7; }
+  .print-stats table.stats small { font-size: 6px; color: #444; }
+  .print-stats table.stats tr.avg td { border-top: 1px solid #666; }
+  .print-stats p { margin: 3px 0 0; font-size: 6.5px; color: #333; }
+  body.print-agent .print-stats { display: none !important; }
 }

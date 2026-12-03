@@ -294,7 +294,7 @@
     if (warns.length) html += '<div class="card"><b class="warn">' + warns.length + ' alerte(s)</b><ul class="alerts">' + warns.map(function (w) {
       return '<li>' + esc(w) + (isAnchorWarn(w) ? ' <button class="btn sec ack" data-act="ack-anchor" title="Ne plus afficher cette alerte (elle reviendra si la date d\'ancrage change)">✓ Compris</button>' : '') + '</li>';
     }).join('') + '</ul></div>';
-    html += freezeHtml(mm) + gridHtml(mm);
+    html += freezeHtml(mm) + gridHtml(mm) + printStatsHtml(ui.month);
     html += swapHtml(mm);
     el.innerHTML = html;
     bindPlanning();
@@ -909,16 +909,21 @@
     const el = $('#tab-stats'); const months = sortedMonths();
     if (!months.length) { el.innerHTML = '<p class="muted">Générez au moins un mois pour voir les statistiques.</p>'; return; }
     if (!ui.statMonth || !state.months[ui.statMonth]) ui.statMonth = months[months.length - 1];
-    const st = statsFor(ui.statMonth);
+    let h = '<div class="card"><div class="row"><label>Cumul jusqu\'à la fin de<select id="st-month">' +
+      months.map(function (m) { return '<option' + (m === ui.statMonth ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label></div>' +
+      '<p class="muted">Cumul = compteurs initiaux + tous les mois générés jusqu\'au mois choisi (pas de remise à zéro au 1er janvier). Sous chaque valeur : « ce mois » et l\'écart au taux d\'équipe rapporté aux jours travaillés (rouge = trop chargé, bleu = moins chargé). « -1 CDT » : J1-1, J2-1, J3-1 tenus par chaque chef de tour, répartis entre chefs de tour au prorata de leurs jours travaillés en tant que chef de tour.</p></div>';
+    el.innerHTML = h + '<div class="card" style="overflow:auto">' + statsTableHtml(ui.statMonth) + '</div>';
+    $('#st-month').onchange = function (e) { ui.statMonth = e.target.value; renderStats(); };
+  }
+  // Tableau des statistiques cumulées jusqu'à la fin du mois (onglet Statistiques et impression du planning)
+  function statsTableHtml(month) {
+    const st = statsFor(month);
     const reg = state.cfg.agents.filter(function (a) { return !a.renfort; }).map(function (a) { return a.id; });
     const keys = COUNTER_FIELDS.map(function (f) { return f[0]; }).concat(['days', 'weDays']);
     const ref = P.teamRef(st.after, reg, state.cfg, COUNTER_FIELDS.map(function (f) { return f[0]; }));
     const cdtIds = reg.filter(function (id) { return st.after[id].cdtDays > 0; }); // agents ayant été chefs de tour
     const labels = COUNTER_FIELDS.concat([['days', 'Jours travaillés'], ['weDays', 'Jours WE/férié']]);
-    let h = '<div class="card"><div class="row"><label>Cumul jusqu\'à la fin de<select id="st-month">' +
-      months.map(function (m) { return '<option' + (m === ui.statMonth ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label></div>' +
-      '<p class="muted">Cumul = compteurs initiaux + tous les mois générés jusqu\'au mois choisi (pas de remise à zéro au 1er janvier). Sous chaque valeur : « ce mois » et l\'écart au taux d\'équipe rapporté aux jours travaillés (rouge = trop chargé, bleu = moins chargé). « -1 CDT » : J1-1, J2-1, J3-1 tenus par chaque chef de tour, répartis entre chefs de tour au prorata de leurs jours travaillés en tant que chef de tour.</p></div>';
-    h += '<div class="card" style="overflow:auto"><table class="stats" style="width:100%"><thead><tr><th>Agent</th>' + labels.map(function (l) { return '<th>' + l[1] + '</th>'; }).join('') + '<th>Souhaits OK / KO</th><th>Jours d\'absence</th></tr></thead><tbody>';
+    let h = '<table class="stats" style="width:100%"><thead><tr><th>Agent</th>' + labels.map(function (l) { return '<th>' + l[1] + '</th>'; }).join('') + '<th>Souhaits OK / KO</th><th>Jours d\'absence</th></tr></thead><tbody>';
     sortedAgents().forEach(function (a) {
       const c = st.after[a.id], b = st.before[a.id];
       if (a.renfort && !c.days) return;
@@ -941,8 +946,14 @@
     h += '<tr class="avg"><td><i>Taux moyen par agent</i></td>' + keys.map(function (k) {
       return '<td>' + num(avg(k, st.after)) + '<small>ce mois ' + num(avg(k, st.after) - avg(k, st.before)) + '</small></td>';
     }).join('') + '<td></td><td>' + num(avg('absDays', st.after)) + '</td></tr>';
-    el.innerHTML = h + '</tbody></table></div>';
-    $('#st-month').onchange = function (e) { ui.statMonth = e.target.value; renderStats(); };
+    return h + '</tbody></table>';
+  }
+  // Bloc imprimé sous la grille (export PDF du planning équipe) : statistiques au dernier jour du mois
+  function printStatsHtml(month) {
+    const last = new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate();
+    return '<div class="print-stats"><h3>Statistiques cumulées au ' + last + '/' + month.slice(5, 7) + '/' + month.slice(0, 4) + '</h3>' +
+      statsTableHtml(month) +
+      '<p>Cumul depuis les compteurs initiaux (sans remise à zéro au 1er janvier). Sous chaque valeur : « ce mois » et l\'écart au taux d\'équipe rapporté aux jours travaillés (rouge = trop chargé, bleu = moins chargé).</p></div>';
   }
 
   /* =====================================================================
