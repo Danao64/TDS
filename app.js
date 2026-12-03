@@ -29,10 +29,14 @@
       initial: {}, requests: [], months: {}
     };
   }
+  // Enregistrement automatique dans un fichier (voir plus bas)
+  const fs = { supported: typeof window.showSaveFilePicker === 'function' && typeof window.indexedDB !== 'undefined', handle: null, name: '', status: 'off', error: '', savedAt: 0, dirty: false };
+  let fsBooted = false, fsTimer = null, fsChain = Promise.resolve();
+  let bootChangedAt = 0; // date de dernière modification lue au démarrage (avant migrations) : comparée au fichier auto
   function load() {
     try {
       const raw = localStorage.getItem(LS);
-      if (raw) return Object.assign(defaultState(), JSON.parse(raw));
+      if (raw) { const s = JSON.parse(raw); bootChangedAt = s.changedAt || 0; return Object.assign(defaultState(), s); }
     } catch (e) { /* ignore */ }
     return defaultState();
   }
@@ -72,6 +76,7 @@
   function save() {
     state.changedAt = Date.now();
     try { localStorage.setItem(LS, JSON.stringify(state)); } catch (e) { toast('Sauvegarde locale impossible : ' + e.message); }
+    fsSchedule(); // enregistrement automatique dans le fichier choisi
     renderNotice();
   }
   const ui = { tab: 'planning', month: startMonth(), statMonth: null,
@@ -152,6 +157,7 @@
   /* ---------- Bandeau : sauvegarde conseillée, mois à régénérer ---------- */
   const BACKUP_DAYS = 7;
   function backupDue() {
+    if (fs.status === 'ok') return null; // enregistrement automatique actif : pas besoin d'export manuel
     if (!state.lastBackup) return sortedMonths().length || state.requests.length ? 'Aucune sauvegarde exportée pour l\'instant.' : null;
     if (!state.changedAt || state.lastBackup >= state.changedAt) return null; // rien de nouveau depuis l'export
     if (state.genSinceBackup) return 'Un planning a été généré ou modifié depuis la dernière sauvegarde.';
@@ -167,6 +173,7 @@
   function renderNotice() {
     const el = $('#notice'); if (!el) return;
     let h = '';
+    h += fsNoticeHtml();
     const due = backupDue();
     if (due) h += '<div class="notice"><span>💾 <b>Sauvegarde conseillée.</b> ' + esc(due) + ' Les données ne vivent que dans ce navigateur : un nettoyage du cache les efface.</span><button class="btn" data-act="json-export">Exporter la sauvegarde</button></div>';
     const st = staleMonths();
@@ -1317,7 +1324,7 @@
    *  DONNÉES
    * ===================================================================== */
   function renderData() {
-    $('#tab-data').innerHTML = '<div class="card"><h2 style="margin-top:0">Sauvegarde</h2><div class="row">' +
+    $('#tab-data').innerHTML = fsCardHtml() + '<div class="card"><h2 style="margin-top:0">Sauvegarde manuelle</h2><div class="row">' +
       '<button class="btn" data-act="json-export">Exporter tout (JSON)</button>' +
       '<label>Restaurer une sauvegarde<input type="file" id="json-file" accept=".json"></label></div>' +
       '<p class="muted">Le fichier contient paramètres, demandes et plannings générés : il est nominatif, ne le publiez pas dans un dépôt public. Mois générés : ' + (sortedMonths().join(', ') || 'aucun') + '.</p>' +
@@ -1383,6 +1390,11 @@
       case 'ag-del': t.closest('tr').remove(); break;
       case 'params-save': saveParams(); break;
       case 'json-export': exportBackup(); break;
+      case 'fs-create': fsCreate(); break;
+      case 'fs-open': fsOpen(); break;
+      case 'fs-reconnect': fsReconnect(); break;
+      case 'fs-now': fsWrite().then(function () { if (fs.status === 'ok') toast('Enregistré dans « ' + fs.name + ' ».'); }); break;
+      case 'fs-off': fsOff(); break;
       case 'reset': if (confirm('Effacer paramètres, demandes et plannings ?')) { pushUndo('réinitialisation complète'); state = defaultState(); save(); ui.month = startMonth(); render(); toast('Données réinitialisées.'); } break;
     }
   });
@@ -1398,6 +1410,158 @@
     pushUndo((t.checked ? 'gel du ' : 'dégel du ') + fmtDay(d.date));
     d.frozen = t.checked; save(); keepScroll(renderPlanning);
   });
+
+
+  /* ---------- Enregistrement automatique dans un fichier (Damien, 03/12/2026) ----------
+   * Chrome / Edge (API File System Access) : l'utilisateur choisit un fichier .json (par ex. dans iCloud Drive) ;
+   * chaque save() l'écrit (après 0,8 s de calme) et il est relu à l'ouverture : s'il est plus récent que les données
+   * du navigateur (autre navigateur, autre Mac), il est chargé automatiquement. Le lien vers le fichier est gardé dans
+   * IndexedDB ; si le navigateur redemande l'autorisation, un bandeau propose de reconnecter le fichier. */
+  function idbKv(mode, fn) {
+    return new Promise(function (resolve, reject) {
+      const rq = indexedDB.open('tds-planning', 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore('kv'); };
+      rq.onerror = function () { reject(rq.error); };
+      rq.onsuccess = function () {
+        const db = rq.result, tx = db.transaction('kv', mode), q = fn(tx.objectStore('kv'));
+        tx.oncomplete = function () { db.close(); resolve(q ? q.result : undefined); };
+        tx.onerror = function () { db.close(); reject(tx.error); };
+      };
+    });
+  }
+  function fsRemember(h) { return idbKv('readwrite', function (st) { return st.put(h, 'fileHandle'); }).catch(function () { /* lien non mémorisé : actif jusqu'à la fermeture */ }); }
+  function fsForget() { return idbKv('readwrite', function (st) { return st.delete('fileHandle'); }).catch(function () { /* ignore */ }); }
+  function hasData(s) {
+    if (!s) return false;
+    const dflt = ['AG1', 'AG2', 'AG3', 'AG4', 'AG5', 'AG6'].join();
+    return Object.keys(s.months || {}).length > 0 || (s.requests || []).length > 0 || ((s.cfg && s.cfg.agents) || []).map(function (a) { return a.id; }).join() !== dflt;
+  }
+  function validState(d) { return !!(d && d.cfg && d.cfg.cycle && d.cfg.agents); }
+  function fsPaint() { renderNotice(); if (ui.tab === 'data') renderData(); }
+  function fsSchedule() {
+    if (fsBooted) fs.dirty = true;
+    if (!fs.handle || fs.status !== 'ok') return;
+    clearTimeout(fsTimer); fsTimer = setTimeout(fsWrite, 800);
+  }
+  function fsWrite() {
+    clearTimeout(fsTimer); fsTimer = null;
+    if (!fs.handle) return fsChain;
+    const text = JSON.stringify(state), h = fs.handle;
+    fsChain = fsChain.then(function () { return h.createWritable(); }).then(function (w) {
+      return w.write(text).then(function () { return w.close(); });
+    }).then(function () {
+      const was = fs.status; fs.status = 'ok'; fs.error = ''; fs.savedAt = Date.now();
+      if (was !== 'ok') fsPaint(); else { renderNotice(); const el = $('#fs-saved'); if (el) el.textContent = fsSavedText(); }
+    }).catch(function (e) { fs.status = 'error'; fs.error = e && e.message ? e.message : String(e); fsPaint(); });
+    return fsChain;
+  }
+  function fsSavedText() { return fs.savedAt ? 'dernier enregistrement à ' + new Date(fs.savedAt).toLocaleTimeString('fr-FR') : 'pas encore enregistré pendant cette session'; }
+  function fsRead() {
+    return fs.handle.getFile().then(function (f) { return f.text(); }).then(function (text) {
+      let data = null;
+      try { data = text.trim() ? JSON.parse(text) : null; } catch (e) { data = undefined; } // undefined : fichier illisible
+      return { text: text, data: data };
+    });
+  }
+  function fsLoad(text, data) { // remplace les données du navigateur par celles du fichier (puis rechargement : migrations comprises)
+    try {
+      localStorage.setItem(LS, text);
+      sessionStorage.setItem('tds-fs-loaded', JSON.stringify({ name: fs.name, at: data.changedAt || 0 }));
+    } catch (e) { toast('Chargement du fichier impossible : ' + e.message); return; }
+    location.reload();
+  }
+  // Ouverture (ou reconnexion) : le plus récent des deux l'emporte ; un navigateur vide prend toujours le fichier.
+  function fsSync() {
+    return fsRead().then(function (r) {
+      const d = r.data;
+      if (validState(d)) {
+        const fileAt = d.changedAt || 0, localAt = (fs.dirty ? state.changedAt : bootChangedAt) || 0;
+        if ((hasData(d) && !hasData(state)) || fileAt > localAt) { fsLoad(r.text, d); return; }
+        fs.status = 'ok'; fs.error = '';
+        if (localAt > fileAt || (state.changedAt || 0) > fileAt) fsWrite(); else fsPaint();
+        return;
+      }
+      if (d === undefined && r.text.trim()) { fs.status = 'error'; fs.error = 'le fichier « ' + fs.name + ' » n\'est pas une sauvegarde du Planning TDS'; fsPaint(); return; }
+      fs.status = 'ok'; fs.error = ''; fsWrite(); fsPaint(); // fichier vide : on y écrit les données
+    }).catch(function (e) { fs.status = 'error'; fs.error = e && e.message ? e.message : String(e); fsPaint(); });
+  }
+  function fsReconnect() {
+    if (!fs.handle) return;
+    fs.handle.requestPermission({ mode: 'readwrite' }).then(function (p) {
+      if (p !== 'granted') { toast('Accès au fichier refusé : enregistrement automatique en pause.'); return; }
+      fsSync();
+    }).catch(function (e) { toast('Reconnexion impossible : ' + e.message); });
+  }
+  function fsCreate() {
+    window.showSaveFilePicker({ suggestedName: 'planning-tds.json', types: [{ description: 'Sauvegarde Planning TDS', accept: { 'application/json': ['.json'] } }] }).then(function (h) {
+      fs.handle = h; fs.name = h.name; fs.status = 'ok'; fs.error = '';
+      fsRemember(h);
+      return fsWrite().then(function () { fsPaint(); if (fs.status === 'ok') toast('Enregistrement automatique activé dans « ' + h.name + ' ».'); });
+    }).catch(function (e) { if (e && e.name !== 'AbortError') toast('Impossible : ' + e.message); });
+  }
+  function fsOpen() {
+    let h;
+    window.showOpenFilePicker({ types: [{ description: 'Sauvegarde Planning TDS', accept: { 'application/json': ['.json'] } }] }).then(function (hs) {
+      h = hs[0];
+      return h.requestPermission({ mode: 'readwrite' });
+    }).then(function (p) {
+      if (p !== 'granted') { toast('Accès en écriture refusé.'); return; }
+      const prev = { handle: fs.handle, name: fs.name };
+      fs.handle = h; fs.name = h.name;
+      return fsRead().then(function (r) {
+        const d = r.data;
+        if (validState(d) && hasData(d)) {
+          const info = 'enregistré le ' + (d.changedAt ? new Date(d.changedAt).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' }) : 'date inconnue') + ', ' + Object.keys(d.months || {}).length + ' mois générés, ' + (d.requests || []).length + ' demandes';
+          if (hasData(state) && !confirm('Le fichier « ' + h.name + ' » contient un planning (' + info + ').\n\nOK : charger ce fichier ; il remplace les données de ce navigateur et sera ensuite tenu à jour automatiquement.\nAnnuler : ne pas utiliser ce fichier.')) { fs.handle = prev.handle; fs.name = prev.name; return; }
+          return fsRemember(h).then(function () { fsLoad(r.text, d); });
+        }
+        if (d === undefined && r.text.trim() && !confirm('« ' + h.name + ' » n\'est pas une sauvegarde du Planning TDS. L\'écraser avec vos données ?')) { fs.handle = prev.handle; fs.name = prev.name; return; }
+        fs.status = 'ok'; fs.error = '';
+        return fsRemember(h).then(fsWrite).then(function () { toast('Enregistrement automatique activé dans « ' + h.name + ' ».'); fsPaint(); });
+      });
+    }).catch(function (e) { if (e && e.name !== 'AbortError') toast('Impossible : ' + e.message); });
+  }
+  function fsOff() {
+    if (!confirm('Arrêter l\'enregistrement automatique dans « ' + fs.name + ' » ?\n\nLe fichier est conservé tel quel ; les données restent aussi dans ce navigateur.')) return;
+    clearTimeout(fsTimer); fsForget();
+    fs.handle = null; fs.name = ''; fs.status = 'off'; fs.error = ''; fs.savedAt = 0;
+    fsPaint(); toast('Enregistrement automatique arrêté.');
+  }
+  function fsNoticeHtml() {
+    if (fs.status === 'prompt') return '<div class="notice"><span>🔗 <b>Enregistrement automatique en pause.</b> Le navigateur demande votre accord pour accéder de nouveau au fichier « ' + esc(fs.name) + ' » (les données plus récentes du fichier seront chargées).</span><button class="btn" data-act="fs-reconnect">Reconnecter le fichier</button></div>';
+    if (fs.status === 'error') return '<div class="notice warnbox"><span>⚠ <b>Enregistrement automatique impossible</b> (' + esc(fs.error) + '). Vos données restent dans ce navigateur.</span><button class="btn" data-act="fs-reconnect">Réessayer</button></div>';
+    return '';
+  }
+  function fsCardHtml() {
+    let h = '<div class="card"><h2 style="margin-top:0">💾 Enregistrement automatique dans un dossier</h2>';
+    if (!fs.supported) return h + '<p>Fonction disponible dans <b>Chrome</b> ou <b>Edge</b> sur ordinateur (Safari et Firefox ne permettent pas à une page web d\'écrire dans un dossier). Ici, utilisez l\'export manuel ci-dessous.</p></div>';
+    if (fs.status === 'off') h += '<p>Désactivé : les données ne vivent que dans ce navigateur.</p><div class="row"><button class="btn" data-act="fs-create">Créer le fichier de sauvegarde…</button><button class="btn sec" data-act="fs-open">Utiliser un fichier existant…</button></div>';
+    else if (fs.status === 'ok') h += '<p class="good">✓ Activé : chaque modification est enregistrée dans « <b>' + esc(fs.name) + '</b> » — <span id="fs-saved">' + fsSavedText() + '</span>.</p><div class="row"><button class="btn sec" data-act="fs-now">Enregistrer maintenant</button><button class="btn sec" data-act="fs-open">Changer de fichier…</button><button class="btn sec danger" data-act="fs-off">Arrêter</button></div>';
+    else if (fs.status === 'prompt') h += '<p class="warn">En pause : le navigateur demande votre accord pour accéder à « <b>' + esc(fs.name) + '</b> ».</p><div class="row"><button class="btn" data-act="fs-reconnect">Reconnecter le fichier</button><button class="btn sec danger" data-act="fs-off">Arrêter</button></div>';
+    else h += '<p class="bad">⚠ Erreur avec « ' + esc(fs.name) + ' » : ' + esc(fs.error) + '</p><div class="row"><button class="btn" data-act="fs-reconnect">Réessayer</button><button class="btn sec" data-act="fs-open">Choisir un autre fichier…</button><button class="btn sec danger" data-act="fs-off">Arrêter</button></div>';
+    return h + '<p class="muted">Choisissez un fichier, par exemple dans <b>iCloud Drive</b> (hors du dossier du dépôt GitHub : il est nominatif). Chaque modification y est enregistrée quelques instants après, et le fichier est relu à chaque ouverture de l\'appli : s\'il est plus récent (modifié depuis un autre navigateur ou un autre Mac), ses données sont chargées automatiquement. Sur un nouveau navigateur ou un autre Mac, ouvrez l\'appli dans Chrome ou Edge, puis « Utiliser un fichier existant… ». Quand Chrome demande l\'accès au fichier, choisissez <b>« Autoriser à chaque visite »</b> pour que tout se fasse sans clic. Évitez d\'avoir l\'appli ouverte dans deux navigateurs en même temps : le dernier qui enregistre l\'emporte.</p></div>';
+  }
+  window.addEventListener('pagehide', function () { if (fsTimer) fsWrite(); });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && fsTimer) fsWrite(); });
+  function fsInit() {
+    try {
+      const loaded = sessionStorage.getItem('tds-fs-loaded');
+      if (loaded) {
+        sessionStorage.removeItem('tds-fs-loaded');
+        const o = JSON.parse(loaded);
+        toast('Données chargées automatiquement depuis « ' + o.name + ' »' + (o.at ? ' (enregistrées le ' + new Date(o.at).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' }) + ')' : '') + '.');
+      }
+    } catch (e) { /* ignore */ }
+    if (!fs.supported) return;
+    idbKv('readonly', function (st) { return st.get('fileHandle'); }).then(function (h) {
+      if (!h || typeof h.queryPermission !== 'function') return;
+      fs.handle = h; fs.name = h.name;
+      return h.queryPermission({ mode: 'readwrite' }).then(function (p) {
+        if (p === 'granted') return fsSync();
+        fs.status = 'prompt'; fsPaint();
+      });
+    }).catch(function () { /* IndexedDB indisponible : fonction inactive */ });
+  }
 
   /* ---------- Thème clair / sombre ---------- */
   function currentTheme() {
@@ -1437,4 +1601,6 @@
   }
   if (countersMig && !migrated) save();
   if (migrated) { save(); toast('Pondération « Nuit » passée de 4 à 8 (nouveau réglage par défaut, rattrapage des nuits sur l\'année). Modifiable dans Paramètres.'); }
+  fsBooted = true;
+  fsInit(); // enregistrement automatique : relit le fichier choisi (chargé s'il est plus récent)
 })();

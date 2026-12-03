@@ -1,7 +1,7 @@
 # Planning TDS — générateur de planning équitable
 
 Application web statique (HTML/JS, sans serveur) pour générer le planning mensuel d'une équipe en cycle
-(J1 → J2 → J3/nuit → OFF…) avec statistiques d'équité. Les données restent **dans le navigateur** (localStorage).
+(J1 → J2 → J3/nuit → OFF…) avec statistiques d'équité. Les données restent **sur votre ordinateur**, dans le navigateur (localStorage).
 
 ## Mettre en ligne sur GitHub Pages
 
@@ -45,6 +45,14 @@ Les **périodes d'option** se saisissent dans Paramètres, une par ligne, date d
 Le planning commence en **janvier 2027** : aucun mois ni aucune date antérieurs ne sont acceptés (menu des mois, flèche ◀, dates des demandes et du mail, date d'ancrage, périodes d'option, import). Les compteurs de départ de chaque agent se saisissent à la main dans Paramètres.
 
 ## Sauvegarde et mois à régénérer
+
+- **Enregistrement automatique dans un dossier** (onglet Données, **Chrome ou Edge** sur ordinateur ; Safari et Firefox ne le permettent pas) : « Créer le fichier de sauvegarde… » (ex. `planning-tds.json` dans iCloud Drive, **hors du dossier du dépôt GitHub**). Ensuite :
+  - chaque modification y est écrite automatiquement, moins d'une seconde après ;
+  - le fichier est relu à chaque ouverture de l'appli : s'il est plus récent que les données du navigateur (modifié depuis un autre navigateur ou un autre Mac via iCloud Drive), ses données sont chargées automatiquement ; un navigateur vide prend toujours le fichier. Si c'est le navigateur qui est plus récent, il met le fichier à jour.
+  - Sur un autre Mac ou navigateur : ouvrir l'appli dans Chrome ou Edge, onglet Données, « Utiliser un fichier existant… ».
+  - Quand Chrome demande l'accès au fichier, choisir « Autoriser à chaque visite » : sinon un bandeau « 🔗 Reconnecter le fichier » apparaît à l'ouverture, un clic suffit.
+  - Tant que l'enregistrement automatique fonctionne, le rappel « Sauvegarde conseillée » n'apparaît plus. « Enregistrer maintenant », « Changer de fichier… », « Arrêter » (le fichier est conservé).
+  - Éviter d'avoir l'appli ouverte dans deux navigateurs en même temps : le dernier qui enregistre l'emporte.
 - **Rappel de sauvegarde** : les données ne vivent que dans le navigateur. Un bandeau « 💾 Sauvegarde conseillée » apparaît après chaque génération ou échange, au bout de 7 jours sans export, ou tant qu'aucune sauvegarde n'a été faite. Le bouton du bandeau télécharge `planning-tds-sauvegarde-AAAA-MM-JJ.json` ; la date du dernier export est affichée dans l'onglet Données.
 - **Mois à régénérer** : chaque mois s'appuie sur les compteurs des précédents. Dès qu'un mois généré devient faux (un mois précédent régénéré, un échange, une journée recalculée après une demande, un souhait / créneau imposé / chef de tour ajouté, modifié ou supprimé, des paramètres modifiés), un bandeau « ⚠ À régénérer » liste les mois concernés et leur raison. Le bouton « Régénérer dans l'ordre » les recalcule tous, du plus ancien au plus récent, en conservant journées figées et échanges. Modifier la note ou la case « déposée » d'une demande ne déclenche rien.
 
