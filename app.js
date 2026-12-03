@@ -271,8 +271,8 @@
       '<button class="btn" data-act="generate">' + (mm ? 'Régénérer le mois' : 'Générer le mois') + '</button>';
     if (mm) {
       html += mm.published ? '<span class="pub-badge" title="Mois figé ; échanges et absences restent possibles">✓ TDS publié le ' + fmtDate(mm.published) + '</span><button class="btn sec" data-act="unpublish">Annuler la publication</button>'
-        : '<button class="btn pub" data-act="publish" title="Fige tout le mois affiché ; échanges et absences restent possibles">📢 TDS Publié</button>';
-      html += '<button class="btn sec" data-act="export-csv">Export CSV</button><button class="btn sec" data-act="export-xlsx">Export Excel</button><button class="btn sec" data-act="print-pdf">📄 Exporter en PDF</button><button class="btn sec danger" data-act="clear-month">🗑 Effacer ce mois</button>';
+        : '<button class="btn pub" data-act="publish" title="Fige tout le mois affiché ; échanges et absences restent possibles">📢 Publier TDS</button>';
+      html += '<button class="btn sec" data-act="export-csv">Export CSV</button><button class="btn sec" data-act="export-xlsx">Export Excel</button><button class="btn sec" data-act="print-pdf">📄 Exporter en PDF</button><button class="btn sec danger" data-act="clear-month" title="Efface tout ce qui a été généré automatiquement pour ce mois (vacations, N1, repas, J0, journées figées, échanges, publication). Vos demandes sont conservées.">🗑 Effacer le TDS généré</button>';
     }
     html += '</div></div>'; // encadré réduit à la ligne de boutons (choix du mois, génération, exports)
     if (!mm) {
@@ -724,7 +724,16 @@
     m.hidden = false;
     const b = $('#modal [data-act="modal-close"]'); if (b) b.focus();
   }
-  function closeModal() { const m = $('#modal'); if (m) m.hidden = true; }
+  function closeModal() { const m = $('#modal'); if (m) m.hidden = true; modalOk = null; }
+  // Fenêtre de confirmation : case à cocher (check) obligatoire avant le bouton rouge (okLabel) ; « Annuler » par défaut
+  let modalOk = null;
+  function confirmModal(title, html, check, okLabel, onOk) {
+    showModal(title, html + '<label class="chk-line"><input type="checkbox" id="modal-chk"> ' + esc(check) + '</label>');
+    $('#modal .row').innerHTML = '<button class="btn sec" data-act="modal-close">Annuler</button><button class="btn danger" data-act="modal-ok" disabled>' + esc(okLabel) + '</button>';
+    modalOk = onOk;
+    $('#modal-chk').onchange = function (e) { $('#modal [data-act="modal-ok"]').disabled = !e.target.checked; };
+    $('#modal [data-act="modal-close"]').focus();
+  }
   function changesHtml(log) {
     return log.map(function (c) {
       return '<div class="chg"><b>' + esc(fmtDayLong(c.date)) + ' (' + esc(c.role) + ')</b><ul>' + c.items.map(function (it) {
@@ -794,17 +803,27 @@
     const nFrozen = mm.days.filter(function (d) { return d.frozen; }).length;
     const nLocked = mm.days.filter(function (d) { return Object.keys(d.lockedAgents || {}).length || d.locked; }).length;
     const later = sortedMonths().filter(function (m) { return m > ui.month; });
-    const msg = (mm.published ? '⚠ Ce TDS est PUBLIÉ.\n\n' : '') + 'Effacer le planning de ' + label + ' ?\n\n' +
-      'Seront supprimés : toutes les vacations du mois' + (nFrozen ? ', ' + nFrozen + ' journée(s) figée(s)' : '') + (nLocked ? ', les échanges de ' + nLocked + ' journée(s)' : '') + '. ' +
-      'Les demandes et les paramètres sont conservés.' +
-      (later.length ? '\n\nLes mois suivants (' + later.map(monthLabel).join(', ').toLowerCase() + ') seront à régénérer.' : '') +
-      '\n\nAstuce : exportez une sauvegarde avant si vous voulez pouvoir revenir en arrière.';
-    if (!confirm(msg)) return;
+    const nReq = state.requests.filter(function (r) { const sp = P.requestSpan(state.cfg, r); const rg = P.monthRange(ui.month); return sp && sp.from <= rg[1] && sp.to >= rg[0]; }).length;
+    // Confirmation en deux temps (Damien, 03/12/2026) : case à cocher, puis bouton rouge ; « Annuler » a le focus, Échap annule
+    const month = ui.month;
+    confirmModal('🗑 Effacer le TDS de ' + label + ' ?',
+      (mm.published ? '<p class="bad"><b>⚠ Ce TDS est PUBLIÉ.</b></p>' : '') +
+      '<p><b>Seront supprimés :</b> vacations, N1, repas, J0' + (nFrozen ? ', ' + nFrozen + ' journée(s) figée(s)' : '') + (nLocked ? ', les échanges de ' + nLocked + ' journée(s)' : '') + (mm.published ? ', la publication' : '') + '.</p>' +
+      '<p><b>Conservées :</b> vos demandes (' + nReq + ' sur ce mois : congés, récups, formations, souhaits, créneaux imposés…) et les paramètres. Le mois repasse en aperçu, prêt à être régénéré.</p>' +
+      (later.length ? '<p>Les mois suivants (' + esc(later.map(monthLabel).join(', ').toLowerCase()) + ') seront à régénérer.</p>' : '') +
+      '<p class="muted">Astuce : exportez une sauvegarde avant ; le bouton « Annuler » en haut permet aussi de revenir en arrière.</p>',
+      'Je confirme vouloir effacer le TDS de ' + label, 'Effacer le TDS',
+      function () { doClearMonth(month, label, later); });
+  }
+  function doClearMonth(month, label, later) {
+    if (!state.months[month]) return;
+    ui.month = month;
     pushUndo('effacement de ' + label);
     delete state.months[ui.month];
+    state.changeLog = (state.changeLog || []).filter(function (c) { return c.date.slice(0, 7) !== ui.month; }); // changements à communiquer devenus sans objet
     later.forEach(function (m) { state.months[m].stale = 'le planning de ' + label + ' a été effacé'; });
     state.genSinceBackup = true;
-    save(); renderPlanning(); toast('Planning de ' + label + ' effacé.');
+    save(); renderPlanning(); toast('TDS de ' + label + ' effacé : vos demandes sont conservées (aperçu).');
   }
   // Régénère, dans l'ordre, tous les mois à partir du premier mois à régénérer.
   function regenStale() {
@@ -1341,6 +1360,7 @@
       case 'publish': publishMonth(); break;
       case 'unpublish': unpublishMonth(); break;
       case 'modal-close': closeModal(); break;
+      case 'modal-ok': { const f = modalOk; if (!$('#modal-chk') || !$('#modal-chk').checked) break; closeModal(); if (f) f(); break; }
       case 'unlock': doSwap(true); break;
       case 'req-add': pushUndo('ajout d\'une demande'); state.requests.push({ agent: ids()[0] || '', from: ui.month + '-01', to: ui.month + '-01', type: 'CF', value: '', note: '', ts: nextTs(), sent: '' }); requestChanged([state.requests[state.requests.length - 1]]); save(); renderRequests(); break;
       case 'req-del': pushUndo('suppression d\'une demande de ' + (state.requests[+t.dataset.i] || {}).agent); requestChanged([state.requests[+t.dataset.i]]); state.requests.splice(+t.dataset.i, 1); save(); renderRequests(); break;
