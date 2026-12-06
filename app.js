@@ -1214,10 +1214,10 @@
     const c = state.cfg, w = Object.assign({}, P.DEFAULT_WEIGHTS, c.weights);
     let h = '<div class="card"><h2 style="margin-top:0">Équipe et compteurs initiaux</h2>' +
       '<p class="muted">Compteurs de départ (cumul avant le premier mois généré, par exemple le report de l\'année précédente). Laisser à 0 pour une équipe qui démarre à zéro.</p>' +
-      '<div style="overflow:auto"><table class="list" id="ag-table"><thead><tr><th>Agent</th><th>Renfort</th><th>CDT</th>' + COUNTER_FIELDS.map(function (f) { return '<th>' + f[1] + '</th>'; }).join('') + '<th></th></tr></thead><tbody>';
+      '<div style="overflow:auto"><table class="list" id="ag-table"><thead><tr><th title="Ordre d\'affichage dans les plannings et les statistiques">Ordre</th><th>Agent</th><th>Renfort</th><th>CDT</th>' + COUNTER_FIELDS.map(function (f) { return '<th>' + f[1] + '</th>'; }).join('') + '<th></th></tr></thead><tbody>';
     sortedAgents().forEach(function (a) { h += agentRow(a); });
     h += '</tbody></table></div><button class="btn sec" data-act="ag-add">+ Agent</button>' +
-      '<p class="muted"><b>CDT</b> (chef de tour) : seul un CDT peut tenir J1-1, J2-1 et J3-1 ; s\'il n\'y en a aucun de disponible ce jour-là, une alerte est affichée. <b>Renfort</b> : jamais planifié, sauf les jours saisis dans l\'onglet Demandes (type « Renfort disponible »).</p></div>';
+      '<p class="muted"><b>Ordre</b> : glisser une ligne par la poignée ⠿, ou utiliser ▲ ▼ ; l\'ordre est enregistré aussitôt et repris dans les plannings et les statistiques. Les CDT restent en tête de liste. <b>CDT</b> (chef de tour) : seul un CDT peut tenir J1-1, J2-1 et J3-1 ; s\'il n\'y en a aucun de disponible ce jour-là, une alerte est affichée. <b>Renfort</b> : jamais planifié, sauf les jours saisis dans l\'onglet Demandes (type « Renfort disponible »).</p></div>';
     const frDate = function (k) { return k.slice(8, 10) + '/' + k.slice(5, 7) + '/' + k.slice(0, 4); };
     const per = (c.cycle.optionPeriods || []).map(function (p) { return frDate(p.from) + ' ' + frDate(p.to); }).join('\n');
     h += '<div class="card"><h2 style="margin-top:0">Cycle</h2><div class="row">' +
@@ -1261,10 +1261,61 @@
   }
   function agentRow(a) {
     const ini = state.initial[a.id] || {};
-    return '<tr data-reg="' + (a.reg !== undefined ? a.reg : agentReg(a)) + '"><td><input data-k="id" value="' + esc(a.id) + '" size="6"></td><td><input type="checkbox" data-k="renfort"' + (a.renfort ? ' checked' : '') + '></td><td><input type="checkbox" data-k="cdt"' + (a.cdt ? ' checked' : '') + '></td>' +
+    return '<tr data-reg="' + (a.reg !== undefined ? a.reg : agentReg(a)) + '"><td class="ag-move"><span class="ag-grip" draggable="true" title="Glisser pour changer l\'ordre">⠿</span>' +
+      '<button class="ag-mv" data-act="ag-up" title="Monter">▲</button><button class="ag-mv" data-act="ag-down" title="Descendre">▼</button></td><td><input data-k="id" value="' + esc(a.id) + '" size="6"></td><td><input type="checkbox" data-k="renfort"' + (a.renfort ? ' checked' : '') + '></td><td><input type="checkbox" data-k="cdt"' + (a.cdt ? ' checked' : '') + '></td>' +
       COUNTER_FIELDS.map(function (f) { return '<td><input type="number" step="any" data-c="' + f[0] + '" value="' + (ini[f[0]] || 0) + '" style="width:70px"></td>'; }).join('') +
       '<td><button class="x" data-act="ag-del">✕</button></td></tr>';
   }
+  /* ---------- Ordre des agents dans Paramètres (Damien, 06/12/2026) ----------
+   * Glisser la poignée ⠿ d'une ligne, ou ▲ ▼ : l'ordre (a.reg) est enregistré aussitôt, sans toucher aux autres
+   * champs du tableau. Les CDT restent en tête : une ligne ne se déplace que parmi celles du même groupe (case CDT). */
+  let agDrag = null, agDragOrder = '';
+  function agIsCdt(tr) { const c = $('[data-k=cdt]', tr); return !!(c && c.checked); }
+  function agRowsKey() { return $$('#ag-table tbody tr').map(function (tr) { return tr.dataset.reg; }).join(','); }
+  function agSaveOrder() {
+    const rows = $$('#ag-table tbody tr'), byId = {}, byReg = {}, done = new Set();
+    state.cfg.agents.forEach(function (a) { byId[a.id] = a; if (byReg[agentReg(a)] === undefined) byReg[agentReg(a)] = a; });
+    pushUndo('ordre des agents');
+    rows.forEach(function (tr, i) {
+      const id = $('[data-k=id]', tr).value.trim().toUpperCase();
+      let a = byId[id]; if (!a || done.has(a)) a = byReg[tr.dataset.reg];
+      if (a && !done.has(a)) { a.reg = i; done.add(a); }
+      tr.dataset.reg = i;
+    });
+    let n = rows.length;
+    state.cfg.agents.forEach(function (a) { if (!done.has(a)) a.reg = n++; });
+    save();
+  }
+  function agMove(tr, up) {
+    const other = up ? tr.previousElementSibling : tr.nextElementSibling;
+    if (!other) return;
+    if (agIsCdt(other) !== agIsCdt(tr)) { toast('Les CDT restent en tête de liste : déplacement limité à leur groupe.'); return; }
+    tr.parentNode.insertBefore(tr, up ? other : other.nextSibling);
+    agSaveOrder();
+  }
+  document.addEventListener('dragstart', function (e) {
+    const g = e.target.closest && e.target.closest('#ag-table .ag-grip'); if (!g) return;
+    agDrag = g.closest('tr'); agDragOrder = agRowsKey();
+    agDrag.classList.add('ag-drag');
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', 'agent'); e.dataTransfer.setDragImage(agDrag, 12, 12); } catch (x) { /* ignore */ }
+  });
+  document.addEventListener('dragover', function (e) {
+    if (!agDrag) return;
+    const tr = e.target.closest && e.target.closest('#ag-table tbody tr');
+    if (!tr || agIsCdt(tr) !== agIsCdt(agDrag)) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+    if (tr === agDrag) return;
+    const r = tr.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
+    tr.parentNode.insertBefore(agDrag, after ? tr.nextSibling : tr);
+  });
+  document.addEventListener('drop', function (e) { if (agDrag && e.target.closest && e.target.closest('#ag-table')) e.preventDefault(); });
+  document.addEventListener('dragend', function () {
+    if (!agDrag) return;
+    agDrag.classList.toggle('ag-drag', false); agDrag = null;
+    if (agRowsKey() !== agDragOrder) { agSaveOrder(); toast('Ordre des agents enregistré.'); }
+  });
+
   function saveParams() {
     try {
       const c = state.cfg, old = ids(), sig0 = JSON.stringify([state.cfg, state.initial]), snap = JSON.stringify(state);
@@ -1274,7 +1325,7 @@
         if (!id) return;
         if (seen.has(id)) throw new Error('Agent en double : ' + id);
         seen.add(id);
-        agents.push({ id: id, renfort: $('[data-k=renfort]', tr).checked, cdt: $('[data-k=cdt]', tr).checked, reg: +tr.dataset.reg || 0 });
+        agents.push({ id: id, renfort: $('[data-k=renfort]', tr).checked, cdt: $('[data-k=cdt]', tr).checked, reg: agents.length });
         const ini = {}; $$('[data-c]', tr).forEach(function (i) { ini[i.dataset.c] = parseFloat(i.value) || 0; });
         initial[id] = ini;
       });
@@ -1399,6 +1450,7 @@
       case 'mail-copy': case 'mail-copy-subject': case 'mail-open': case 'mail-mark': mailAction(t.dataset.act); break;
       case 'ag-add': $('#ag-table tbody').insertAdjacentHTML('beforeend', agentRow({ id: '', renfort: false, reg: nextReg() })); break;
       case 'ag-del': t.closest('tr').remove(); break;
+      case 'ag-up': case 'ag-down': agMove(t.closest('tr'), t.dataset.act === 'ag-up'); break;
       case 'params-save': saveParams(); break;
       case 'json-export': exportBackup(); break;
       case 'fs-create': fsCreate(); break;
