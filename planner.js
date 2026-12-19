@@ -721,10 +721,16 @@
         const score = function (id) { return counters[id].j0 + (wants(id, 'VEUT') ? -2 : 0) + (wants(id, 'EVITE') ? 2 : 0); };
         cands.sort(function (a, b) { return score(a) - score(b) || counters[a].hours - counters[b].hours || (a < b ? -1 : 1); });
         const imposed = pool0.filter(function (id) { return idx.fixed.get(id + '|' + k) === 'J0'; });
-        const pick = imposed.length ? imposed[0] : cands[0];
-        if (n1ids.indexOf(pick) >= 0) day.warnings.push('J0 de ' + pick + ' après sa N1 du ' + j3.date + (imposed.length ? ' (créneau imposé).' : ' (aucun autre agent disponible).'));
-        if (leaveNext(pick)) day.warnings.push('J0 de ' + pick + ' la veille de son ' + idx.absent.get(pick + '|' + nextK) + ' du ' + nextK + (imposed.length ? ' (créneau imposé).' : ' (aucun autre agent disponible).'));
-        if (wants(pick, 'EVITE')) day.warnings.push('Évitement J0 non respecté pour ' + pick + ' (pas d\'autre agent disponible ou écart de J0 trop important).');
+        // J0 échangé à la main (verrou 🔒) : conservé tant que l'agent est disponible
+        const prevJ = prevByDate && prevByDate[k], held = prevJ && prevJ.role === 'J0' ? Object.keys(prevJ.assign).filter(function (id) { return prevJ.lockedAgents && prevJ.lockedAgents[id]; })[0] : null;
+        const locked0 = held && pool0.indexOf(held) >= 0 ? held : null;
+        if (held && !locked0) day.warnings.push('J0 verrouillé de ' + held + ' retiré : agent indisponible.');
+        if (locked0) day.lockedAgents[locked0] = true;
+        const pick = locked0 || (imposed.length ? imposed[0] : cands[0]);
+        const why = locked0 ? ' (échange manuel).' : imposed.length ? ' (créneau imposé).' : ' (aucun autre agent disponible).';
+        if (n1ids.indexOf(pick) >= 0) day.warnings.push('J0 de ' + pick + ' après sa N1 du ' + j3.date + why);
+        if (leaveNext(pick)) day.warnings.push('J0 de ' + pick + ' la veille de son ' + idx.absent.get(pick + '|' + nextK) + ' du ' + nextK + why);
+        if (wants(pick, 'EVITE')) day.warnings.push('Évitement J0 non respecté pour ' + pick + (locked0 ? why : ' (pas d\'autre agent disponible ou écart de J0 trop important).'));
         applyAssign(day, pick, 'J0', 1, j0RangeFor(cfg, dt));
         continue;
       }
@@ -1061,6 +1067,47 @@
     day.lockedAgents[a] = true; day.lockedAgents[b] = true;
   }
 
+  /* ---------- Échange des J0 (Damien, 19/12/2026) ----------
+   * Un seul agent tient le J0 : on le donne à un collègue (changeJ0 sans date2) ou on échange deux J0 de dates
+   * différentes (date2 = J0 tenu par b). L'horaire reste celui du jour. days : planning du mois, précédé des
+   * derniers jours du mois d'avant (pour retrouver la N1 du cycle). */
+  function j0Holder(day) { return day && day.role === 'J0' ? Object.keys(day.assign)[0] || null : null; }
+  // L'agent id peut-il tenir le J0 de cette date ? { ok, reason, warns } (warns = règles souples non tenues)
+  function j0Check(cfg, requests, days, date, id) {
+    const ag = cfg.agents.filter(function (a) { return a.id === id; })[0];
+    if (!ag) return { ok: false, reason: 'agent inconnu', warns: [] };
+    if (ag.renfort) return { ok: false, reason: 'renfort', warns: [] };
+    const next = addDays(date, 1), idx = indexRequests(cfg, requests, date, next, []);
+    if (idx.absent.has(id + '|' + date)) return { ok: false, reason: idx.absent.get(id + '|' + date), warns: [] };
+    const warns = [], wants = function (t) { return (idx.prefs.get(id + '|' + date) || []).some(function (p) { return p.type === t && p.value === 'j0'; }); };
+    const byDate = {}; let j3 = null;
+    days.forEach(function (d) { byDate[d.date] = d; });
+    for (let b = 1; b <= 7 && !j3; b++) { const pd = byDate[addDays(date, -b)]; if (pd && pd.role === 'J3') j3 = pd; }
+    if (j3 && j3.assign[id] && j3.assign[id].n1) warns.push('J0 de ' + id + ' après sa N1 du ' + j3.date + ' (échange manuel).');
+    if (idx.absent.has(id + '|' + next) && LEAVE_TYPES.indexOf(idx.absType.get(id + '|' + next)) >= 0 && !wants('VEUT')) warns.push('J0 de ' + id + ' la veille de son ' + idx.absent.get(id + '|' + next) + ' du ' + next + ' (échange manuel).');
+    if (wants('EVITE')) warns.push('Évitement J0 non respecté pour ' + id + ' (échange manuel).');
+    return { ok: true, reason: '', warns: warns };
+  }
+  function changeJ0(cfg, requests, days, date, b, date2) {
+    const find = function (k) { return days.filter(function (d) { return d.date === k; })[0]; };
+    const d1 = find(date), a = j0Holder(d1), d2 = date2 ? find(date2) : null;
+    if (!a) throw new Error('Aucun J0 à échanger ce jour.');
+    if (a === b) throw new Error('Choisissez deux agents différents.');
+    if (date2 && j0Holder(d2) !== b) throw new Error(b + ' ne tient pas le J0 du ' + date2 + '.');
+    // tout est contrôlé avant de modifier quoi que ce soit
+    const moves = [[d1, b]].concat(d2 ? [[d2, a]] : []).map(function (m) {
+      const c = j0Check(cfg, requests, days, m[0].date, m[1]);
+      if (!c.ok) throw new Error(m[1] + ' ne peut pas faire le J0 du ' + m[0].date + ' (' + c.reason + ').');
+      return { day: m[0], id: m[1], warns: c.warns };
+    });
+    moves.forEach(function (m) {
+      const slot = m.day.assign[j0Holder(m.day)];
+      m.day.assign = {}; m.day.assign[m.id] = slot;
+      m.day.lockedAgents = {}; m.day.lockedAgents[m.id] = true; m.day.locked = false;
+      m.day.warnings = (m.day.warnings || []).filter(function (w) { return !/^(J0 |Évitement J0 )/.test(w); }).concat(m.warns);
+    });
+  }
+
   /* ---------- Impact d'un échange sur l'équité ----------
    * counters : compteurs cumulés (période d'équité) incluant déjà le jour. Renvoie la variation de l'écart global
    * (somme pondérée des écarts au carré au taux d'équipe) pour les deux agents : < 0 = l'échange rééquilibre. */
@@ -1154,6 +1201,6 @@
     DEFAULT_OPTION_PERIODS: DEFAULT_OPTION_PERIODS, DEFAULT_QUOTAS: DEFAULT_QUOTAS, DEFAULT_BC: DEFAULT_BC, DEFAULT_QUOTA_TYPES: DEFAULT_QUOTA_TYPES,
     quotaFor: quotaFor, bcFor: bcFor, quotaCheck: quotaCheck, quotaCycle: quotaCycle, quotaRange: quotaRange, cardinalOf: cardinalOf,
     ABSENCE_TYPES: ABSENCE_TYPES, absenceLabel: absenceLabel, cycleSpan: cycleSpan, requestSpan: requestSpan,
-    swapAgents: swapAgents, updateDays: updateDays, previewMonth: previewMonth, caps: caps, nightShareCap: nightShareCap, staffingCheck: staffingCheck, swapImpact: swapImpact, checkCdt: checkCdt, effDays: effDays, eqDays: eqDays, teamRef: teamRef, devFrom: devFrom, hungarian: hungarian, ZERO: ZERO
+    swapAgents: swapAgents, j0Holder: j0Holder, j0Check: j0Check, changeJ0: changeJ0, updateDays: updateDays, previewMonth: previewMonth, caps: caps, nightShareCap: nightShareCap, staffingCheck: staffingCheck, swapImpact: swapImpact, checkCdt: checkCdt, effDays: effDays, eqDays: eqDays, teamRef: teamRef, devFrom: devFrom, hungarian: hungarian, ZERO: ZERO
   };
 });

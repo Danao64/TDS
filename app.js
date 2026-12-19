@@ -367,10 +367,11 @@
         const cell = d.role !== 'OFF' ? ' data-cell="' + d.date + '|' + esc(a.id) + '|' + d.role + '|' + Math.max(Object.keys(d.assign).length, 1) + '"' : '';
         if (as) {
           // glisser-déposer : échange avec un autre agent du même jour (J1, J2, J3)
-          const dd = ['J1', 'J2', 'J3'].indexOf(d.role) >= 0 && Object.keys(d.assign).length > 1;
+          // J0 : glisser sur un collègue (il prend le J0) ou sur un autre J0 du mois (échange des deux dates)
+          const j0 = d.role === 'J0', dd = j0 || (['J1', 'J2', 'J3'].indexOf(d.role) >= 0 && Object.keys(d.assign).length > 1);
           h += '<td class="k-' + as.kind + (d.frozen ? ' frozen' : '') + ((d.lockedAgents && d.lockedAgents[a.id]) || d.locked ? ' lock' : '') + '"' +
             (dd ? ' draggable="true" data-dd="' + d.date + '|' + esc(a.id) + '"' : '') + cell +
-            ' title="' + esc(P.DAY_TYPE_LABEL[d.dayType]) + (dd ? ' — glisser sur un autre agent du même jour pour échanger' : '') + ' — cliquer pour poser une demande"><b class="scr">' + esc(as.slot) + '</b>' + printSlotHtml(as) + '<small>' + P.fmtRange(as.range) + '</small></td>';
+            ' title="' + esc(P.DAY_TYPE_LABEL[d.dayType]) + (j0 ? ' — glisser sur un collègue pour lui donner le J0, ou sur un autre J0 pour échanger les dates' : dd ? ' — glisser sur un autre agent du même jour pour échanger' : '') + ' — cliquer pour poser une demande"><b class="scr">' + esc(as.slot) + '</b>' + printSlotHtml(as) + '<small>' + P.fmtRange(as.range) + '</small></td>';
         } else if (d.absent[a.id]) {
           h += '<td class="abs' + (d.frozen ? ' frozen' : '') + '"' + cell + ' title="' + esc(absText(d, a.id)) + ' — cliquer pour voir ou supprimer la demande">' + esc(d.absent[a.id]) + '</td>';
         } else h += '<td class="off' + (d.frozen ? ' frozen' : '') + off(d) + '"' + cell + (cell ? ' title="Cliquer pour poser une demande"' : '') + '></td>';
@@ -518,18 +519,23 @@
     toast(ev.length + ' événement(s) exporté(s) pour ' + id + '. Réimporter le fichier met à jour les vacations déjà présentes.');
   }
   function swapHtml(mm) {
-    const active = mm.days.filter(function (d) { return d.role !== 'OFF' && Object.keys(d.assign).length > 1; });
+    const active = mm.days.filter(function (d) { return d.role !== 'OFF' && Object.keys(d.assign).length > (d.role === 'J0' ? 0 : 1); });
     if (!active.length) return '';
     return '<div class="card"><h2 style="margin-top:0">Échanger deux agents</h2><div class="row">' +
       '<label>Jour<select id="sw-day">' + active.map(function (d) { return '<option value="' + d.date + '">' + DOW[P.dow(d.date)] + ' ' + d.date.slice(8) + ' · ' + d.role + '</option>'; }).join('') + '</select></label>' +
       '<label>Agent A<select id="sw-a"></select></label><label>Agent B<select id="sw-b"></select></label>' +
       '<button class="btn" data-act="swap">Échanger</button><button class="btn sec" data-act="unlock">Déverrouiller A et B</button></div>' +
       '<div id="sw-suggest"></div>' +
-      '<p class="muted">Un échange fige tout le mois ❄ : les plannings individuels déjà diffusés ne bougent plus, même si vous régénérez le mois. Une absence posée après coup ne recalcule que sa journée (bandeau « Demandes posées après coup »). Les vacations des deux agents sont en plus verrouillées 🔒 : si vous dégelez le mois, l\'échange est conservé et le reste est recalculé autour. La vacation complète change d\'agent (N1 🌙 et repas 🍽️ compris).</p><p class="muted"><b>Demandes :</b> cliquez sur la case d\'un agent pour poser une demande ce jour-là (congé, récup, formation, souhait, créneau imposé…) ou supprimer celle qui y est.</p><p class="muted"><b>Plus rapide :</b> dans le tableau, faites glisser la case d\'un agent sur celle d\'un autre agent du même jour (J1, J2 ou J3), puis confirmez.</p></div>';
+      '<p class="muted">Un échange fige tout le mois ❄ : les plannings individuels déjà diffusés ne bougent plus, même si vous régénérez le mois. Une absence posée après coup ne recalcule que sa journée (bandeau « Demandes posées après coup »). Les vacations des deux agents sont en plus verrouillées 🔒 : si vous dégelez le mois, l\'échange est conservé et le reste est recalculé autour. La vacation complète change d\'agent (N1 🌙 et repas 🍽️ compris).</p><p class="muted"><b>Demandes :</b> cliquez sur la case d\'un agent pour poser une demande ce jour-là (congé, récup, formation, souhait, créneau imposé…) ou supprimer celle qui y est.</p><p class="muted"><b>Plus rapide :</b> dans le tableau, faites glisser la case d\'un agent sur celle d\'un autre agent du même jour (J1, J2 ou J3), puis confirmez.</p><p class="muted"><b>J0 :</b> faites glisser le J0 sur la case d\'un collègue le même jour (il prend le J0), ou sur un autre J0 du mois (les deux agents échangent leurs dates). Dans cette carte, choisissez le jour du J0 : les deux possibilités sont proposées pour l\'agent B.</p></div>';
   }
   function fillSwap() {
     const mm = state.months[ui.month]; const sel = $('#sw-day'); if (!mm || !sel) return;
     const d = mm.days.find(function (x) { return x.date === sel.value; });
+    if (d.role === 'J0') {
+      $('#sw-a').innerHTML = '<option>' + esc(P.j0Holder(d)) + '</option>';
+      $('#sw-b').innerHTML = j0Options(d).map(function (o) { return '<option value="' + esc(o.key) + '">' + esc(o.b) + (o.date2 ? ' · J0 du ' + fmtDay(o.date2) : '') + '</option>'; }).join('');
+      suggestSwaps(); return;
+    }
     const opts = Object.keys(d.assign).map(function (id) { return '<option>' + esc(id) + '</option>'; }).join('');
     $('#sw-a').innerHTML = opts; $('#sw-b').innerHTML = opts;
     if ($('#sw-b').options.length > 1) $('#sw-b').selectedIndex = 1;
@@ -540,6 +546,7 @@
     const box = $('#sw-suggest'), mm = state.months[ui.month]; if (!box || !mm) return;
     const d = mm.days.find(function (x) { return x.date === $('#sw-day').value; }), a = $('#sw-a').value;
     if (!d || !d.assign[a]) { box.innerHTML = ''; return; }
+    if (d.role === 'J0') { suggestJ0(box, d, a); return; }
     const counters = statsFor(ui.month).after;
     const list = Object.keys(d.assign).filter(function (b) { return b !== a; }).map(function (b) { return swapInfo(d, a, b, counters); }).filter(function (o) { return !o.same; });
     if (!list.length) { box.innerHTML = '<p class="muted">Aucun échange utile pour ' + esc(a) + ' ce jour-là (vacations identiques).</p>'; return; }
@@ -564,11 +571,58 @@
     if (o.delta <= 0.5) return ['muted', 'neutre'];
     return [o.delta > 8 ? 'bad' : 'warn', 'déséquilibre ' + (o.delta > 8 ? 'fort' : 'léger')];
   }
+  /* ---------- Échange des J0 (Damien, 19/12/2026) ----------
+   * Deux façons : donner le J0 à un collègue disponible ce jour-là, ou échanger deux J0 du mois affiché. */
+  function j0Ctx() { const s = P.addDays(P.monthRange(ui.month)[0], -8); return daysBefore(ui.month).filter(function (x) { return x.date >= s; }).concat(state.months[ui.month].days); }
+  // Possibilités pour le J0 du jour d : { key: 'agent' ou 'agent|date2', b, date2, warns, verdict, ja, jb } (ja, jb = J0 cumulés actuels)
+  function j0Options(d) {
+    const a = P.j0Holder(d); if (!a) return [];
+    const ctx = j0Ctx(), cnt = statsFor(ui.month).after, out = [];
+    const j0n = function (id) { return cnt[id] ? cnt[id].j0 : 0; };
+    const chk = function (date, id) { return P.j0Check(state.cfg, state.requests, ctx, date, id); };
+    sortedAgents().forEach(function (g) {
+      if (g.id === a) return;
+      const c = chk(d.date, g.id); if (!c.ok) return;
+      const diff = j0n(a) - j0n(g.id); // J0 de plus pour l'agent qui le donne
+      out.push({ key: g.id, b: g.id, warns: c.warns, ja: j0n(a), jb: j0n(g.id), diff: diff,
+        verdict: diff >= 2 ? ['good', 'rééquilibre'] : diff === 1 ? ['muted', 'neutre'] : [diff < -1 ? 'bad' : 'warn', 'déséquilibre ' + (diff < -1 ? 'fort' : 'léger')] });
+    });
+    out.sort(function (x, y) { return (x.warns.length - y.warns.length) || (y.diff - x.diff); });
+    state.months[ui.month].days.forEach(function (d2) {
+      const b = P.j0Holder(d2); if (!b || b === a || d2.date === d.date) return;
+      const c1 = chk(d.date, b), c2 = chk(d2.date, a); if (!c1.ok || !c2.ok) return;
+      out.push({ key: b + '|' + d2.date, b: b, date2: d2.date, warns: c1.warns.concat(c2.warns), ja: j0n(a), jb: j0n(b), verdict: ['muted', 'neutre'] });
+    });
+    return out;
+  }
+  function suggestJ0(box, d, a) {
+    const ctx = j0Ctx(), list = j0Options(d);
+    const btn = function (o) {
+      return '<button class="btn sec sw-pick" data-act="sw-pick" data-b="' + esc(o.key) + '"' + (o.warns.length ? ' title="' + esc(o.warns.join('\n')) + '"' : '') + '><b>' + esc(o.b) + '</b> · ' +
+        (o.date2 ? 'J0 du ' + fmtDay(o.date2) : num(o.jb) + ' J0 cumulé(s)') + ' · <span class="' + o.verdict[0] + '">' + o.verdict[1] + '</span>' + (o.warns.length ? ' <span class="warn">⚠</span>' : '') + '</button>';
+    };
+    const give = list.filter(function (o) { return !o.date2; }), swap = list.filter(function (o) { return o.date2; });
+    const no = state.cfg.agents.filter(function (g) { return !g.renfort && g.id !== a; }).map(function (g) { return [g.id, P.j0Check(state.cfg, state.requests, ctx, d.date, g.id)]; }).filter(function (x) { return !x[1].ok; });
+    box.innerHTML = '<p class="muted" style="margin-bottom:4px">Donner le J0 de <b>' + esc(a) + '</b> (' + num(statsFor(ui.month).after[a].j0) + ' J0 cumulé(s)) à :</p><div class="sw-list">' + (give.map(btn).join('') || '<span class="muted">aucun agent disponible</span>') + '</div>' +
+      (swap.length ? '<p class="muted" style="margin-bottom:4px">Ou échanger avec un autre J0 du mois :</p><div class="sw-list">' + swap.map(btn).join('') + '</div>' : '') +
+      (no.length ? '<p class="muted">Indisponible(s) ce jour-là : ' + no.map(function (x) { return esc(x[0] + ' (' + x[1].reason + ')'); }).join(', ') + '.</p>' : '');
+  }
+  function dropJ0(d, b, date2) {
+    const a = P.j0Holder(d), key = b + (date2 ? '|' + date2 : ''), o = j0Options(d).find(function (x) { return x.key === key; });
+    if (!o) return;
+    const msg = (o.date2
+      ? 'Échanger les J0 de ' + a + ' et ' + b + ' ?\n\n' + a + ' prend le J0 du ' + fmtDay(o.date2) + '\n' + b + ' prend le J0 du ' + fmtDay(d.date) + '\n\nÉquité : neutre (même nombre de J0)'
+      : 'Donner le J0 du ' + fmtDay(d.date) + ' à ' + b + ' ?\n\nJ0 cumulés : ' + a + ' ' + num(o.ja) + ' → ' + num(o.ja - 1) + ', ' + b + ' ' + num(o.jb) + ' → ' + num(o.jb + 1) + '\nÉquité : ' + o.verdict[1]) +
+      (o.warns.length ? '\n\n⚠ ' + o.warns.join('\n⚠ ') : '') +
+      '\n\nLe mois sera figé ❄ et le J0 verrouillé 🔒 (bouton « Annuler » pour revenir en arrière).';
+    if (confirm(msg)) doSwap(false, { date: d.date, a: a, b: b, date2: date2 });
+  }
   // Glisser-déposer dans la grille du Planning équipe : « date|agent » de la case source et de la case cible
   function dropSwap(src, dst) {
     const ps = src.split('|'), pd = dst.split('|');
-    if (ps[0] !== pd[0] || ps[1] === pd[1]) return;
     const mm = state.months[ui.month], d = mm && mm.days.find(function (x) { return x.date === ps[0]; });
+    if (d && d.role === 'J0') { dropJ0(d, pd[1], pd[0] !== ps[0] ? pd[0] : undefined); return; }
+    if (ps[0] !== pd[0] || ps[1] === pd[1]) return;
     if (!d || !d.assign[ps[1]] || !d.assign[pd[1]]) return;
     const a = ps[1], b = pd[1], x = d.assign[a], y = d.assign[b], o = swapInfo(d, a, b);
     if (o.same) { toast(a + ' et ' + b + ' ont la même vacation le ' + fmtDay(d.date) + ' : rien à échanger.'); return; }
@@ -581,6 +635,7 @@
   let dragSrc = null;
   const DD_CLASSES = ['dd-src', 'dd-ok', 'dd-over'];
   function ddClear(c, keep) { DD_CLASSES.forEach(function (k) { if (k !== keep) c.classList.toggle(k, false); }); }
+  function ddKey(td) { return td.dataset.dd || td.dataset.cell.split('|').slice(0, 2).join('|'); } // « date|agent » d'une case
   function ddEnd() {
     dragSrc = null;
     $$('#tab-planning td.dd-src, #tab-planning td.dd-ok, #tab-planning td.dd-over').forEach(function (c) { ddClear(c); });
@@ -592,6 +647,12 @@
     try { e.dataTransfer.setData('text/plain', dragSrc); } catch (x) { /* ignore */ }
     td.classList.add('dd-src');
     const date = dragSrc.split('|')[0];
+    const day = state.months[ui.month].days.find(function (x) { return x.date === date; });
+    if (day && day.role === 'J0') { // cibles : collègues disponibles ce jour-là, autres J0 du mois échangeables
+      const ok = {}; j0Options(day).forEach(function (o) { ok[(o.date2 || date) + '|' + o.b] = true; });
+      $$('#tab-planning td[data-cell]').forEach(function (c) { if (ok[ddKey(c)]) c.classList.add('dd-ok'); });
+      return;
+    }
     $$('#tab-planning td[data-dd]').forEach(function (c) { if (c !== td && c.dataset.dd.split('|')[0] === date) c.classList.add('dd-ok'); });
   });
   document.addEventListener('dragover', function (e) {
@@ -603,7 +664,7 @@
   document.addEventListener('drop', function (e) {
     const td = dragSrc && e.target.closest && e.target.closest('#tab-planning td.dd-ok'); if (!td) return;
     e.preventDefault();
-    const src = dragSrc; ddEnd(); dropSwap(src, td.dataset.dd);
+    const src = dragSrc; ddEnd(); dropSwap(src, ddKey(td));
   });
   document.addEventListener('dragend', ddEnd);
 
@@ -846,20 +907,22 @@
     const mm = state.months[ui.month], date = opt ? opt.date : $('#sw-day').value;
     const d = mm.days.find(function (x) { return x.date === date; });
     try {
-      const a = opt ? opt.a : $('#sw-a').value, b = opt ? opt.b : $('#sw-b').value;
+      const j0 = d.role === 'J0', bv = opt ? [opt.b, opt.date2] : $('#sw-b').value.split('|');
+      const a = opt ? opt.a : $('#sw-a').value, b = unlock && j0 ? a : bv[0], date2 = j0 ? bv[1] : undefined;
+      if (!unlock && j0 && !j0Options(d).some(function (o) { return o.b === b && o.date2 === date2; })) { toast('Échange de J0 impossible : choisissez un agent disponible.'); return; }
       if (!unlock && a === b) { toast('Choisissez deux agents différents.'); return; }
-      pushUndo((unlock ? 'déverrouillage ' : 'échange ') + a + (unlock ? ' et ' : ' ↔ ') + b + ' le ' + fmtDay(d.date));
+      pushUndo(j0 ? (unlock ? 'déverrouillage du J0 de ' + a : 'échange de J0 ' + a + ' ↔ ' + b) + ' le ' + fmtDay(d.date) : (unlock ? 'déverrouillage ' : 'échange ') + a + (unlock ? ' et ' : ' ↔ ') + b + ' le ' + fmtDay(d.date));
       if (unlock) {
         if (d.locked) { d.lockedAgents = Object.keys(d.assign).reduce(function (o, id) { o[id] = true; return o; }, {}); d.locked = false; }
         if (d.lockedAgents) { delete d.lockedAgents[a]; delete d.lockedAgents[b]; }
-        toast('Vacations de ' + a + ' et ' + b + ' déverrouillées.');
+        toast(j0 ? 'J0 de ' + a + ' déverrouillé.' : 'Vacations de ' + a + ' et ' + b + ' déverrouillées.');
       } else {
         if (a === b) { toast('Choisissez deux agents différents.'); return; }
-        P.swapAgents(d, a, b);
+        if (j0) P.changeJ0(state.cfg, state.requests, j0Ctx(), d.date, b, date2); else P.swapAgents(d, a, b);
         // Un échange fige tout le mois : une régénération ne touche plus aucun planning individuel
         let nf = 0;
         mm.days.forEach(function (x) { if (x.role !== 'OFF' && !x.frozen) { x.frozen = true; nf++; } });
-        toast('Échange effectué : ' + a + ' ↔ ' + b + '.' + (nf ? ' Le mois est figé ❄ : une régénération ne modifiera plus les plannings individuels. Une absence posée après coup ne recalculera que sa journée.' : ''));
+        toast((j0 ? (date2 ? 'J0 échangés : ' + a + ' le ' + fmtDay(date2) + ', ' + b + ' le ' + fmtDay(d.date) + '.' : 'J0 du ' + fmtDay(d.date) + ' : ' + a + ' → ' + b + '.') : 'Échange effectué : ' + a + ' ↔ ' + b + '.') + (nf ? ' Le mois est figé ❄ : une régénération ne modifiera plus les plannings individuels. Une absence posée après coup ne recalculera que sa journée.' : ''));
       }
       sortedMonths().forEach(function (m) { if (m > ui.month) state.months[m].stale = 'un échange a été fait en ' + monthLabel(ui.month).toLowerCase(); });
       state.genSinceBackup = true;

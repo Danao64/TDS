@@ -154,6 +154,48 @@ all.filter(d => d.role === 'J3').forEach(d => {
   console.log('échange : OK (verrou limité à', x, 'et', y + ')');
 }
 
+// ---- échange des J0 : donné à un collègue ou échangé entre deux dates, conservé à la régénération (Damien, 19/12/2026)
+{
+  const AG = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7'];
+  const gen = (rq, prev) => P.generateMonth(cfg, rq, {}, '2027-06', prev || null, []).days;
+  const clone = x => JSON.parse(JSON.stringify(x)), at = (days, k) => days.find(d => d.date === k);
+  const prevOf = days => Object.fromEntries(days.map(d => [d.date, d]));
+  const free = gen([]), j0s = free.filter(d => P.j0Holder(d));
+  const n1Of = (days, d) => { const j3 = at(days, P.addDays(d.date, -3)); return j3 && Object.keys(j3.assign).find(i => j3.assign[i].n1); };
+  assert(j0s.length >= 3, 'plusieurs J0 en juin');
+  const D1 = j0s.find(d => n1Of(free, d)), a = P.j0Holder(D1), b = AG.find(i => i !== a && i !== n1Of(free, D1));
+  // don du J0 : l'horaire du jour ne change pas, un seul J0, verrou sur le nouveau titulaire
+  let days = clone(free); P.changeJ0(cfg, [], days, D1.date, b);
+  let d = at(days, D1.date);
+  assert.deepStrictEqual(Object.keys(d.assign), [b]); assert.strictEqual(d.assign[b].range, D1.assign[a].range); assert.deepStrictEqual(d.lockedAgents, { [b]: true });
+  const c0 = P.computeCounters(free, cfg, {}), c1 = P.computeCounters(days, cfg, {});
+  assert.strictEqual(c1[a].j0, c0[a].j0 - 1); assert.strictEqual(c1[b].j0, c0[b].j0 + 1);
+  assert.strictEqual(P.j0Holder(at(gen([], prevOf(days)), D1.date)), b, 'J0 échangé conservé à la régénération (mois dégelé)');
+  // le nouveau titulaire devient absent : J0 réattribué, alerte
+  const gone = at(gen([{ agent: b, from: D1.date, to: D1.date, type: 'AM' }], prevOf(days)), D1.date);
+  assert(P.j0Holder(gone) && P.j0Holder(gone) !== b); assert(gone.warnings.some(w => /J0 verrouillé de .* retiré/.test(w)));
+  // échange de deux dates : chacun garde son nombre de J0, chaque jour garde son horaire
+  const pair = j0s.flatMap(x => j0s.map(y => [x, y])).find(([x, y]) => x.dayType === 'sunday' && P.j0Holder(x) !== P.j0Holder(y)) || j0s.flatMap(x => j0s.map(y => [x, y])).find(([x, y]) => P.j0Holder(x) !== P.j0Holder(y));
+  const [X, Y] = pair, hx = P.j0Holder(X), hy = P.j0Holder(Y);
+  days = clone(free); P.changeJ0(cfg, [], days, X.date, hy, Y.date);
+  assert.strictEqual(P.j0Holder(at(days, X.date)), hy); assert.strictEqual(P.j0Holder(at(days, Y.date)), hx);
+  assert.strictEqual(at(days, X.date).assign[hy].range, X.assign[hx].range); assert.strictEqual(at(days, Y.date).assign[hx].range, Y.assign[hy].range);
+  const c2 = P.computeCounters(days, cfg, {}); AG.forEach(i => assert.strictEqual(c2[i].j0, c0[i].j0));
+  // refus sans rien modifier : absent, congé cycle (6e jour), renfort, échange dont une moitié est impossible
+  const refuse = (rq, ...args) => { const z = clone(free), s = JSON.stringify(z); assert.throws(() => P.changeJ0(cfg, rq, z, ...args)); assert.strictEqual(JSON.stringify(z), s, 'refus : planning intact'); };
+  refuse([{ agent: b, from: D1.date, to: D1.date, type: 'CF' }], D1.date, b);
+  refuse([{ agent: b, from: D1.date, to: D1.date, type: 'CYC' }], D1.date, b);
+  refuse([{ agent: hx, from: Y.date, to: Y.date, type: 'RS' }], X.date, hy, Y.date);
+  refuse([], D1.date, a); refuse([], D1.date, cfg.agents.find(g => g.renfort).id);
+  // règles souples : échange permis, avec alerte
+  const n1 = n1Of(free, D1);
+  days = clone(free); P.changeJ0(cfg, [], days, D1.date, n1); assert(at(days, D1.date).warnings.some(w => /après sa N1/.test(w)));
+  P.changeJ0(cfg, [], days, D1.date, b); assert(!at(days, D1.date).warnings.some(w => /après sa N1/.test(w)), 'alerte levée quand le J0 change encore de main');
+  const veille = P.j0Check(cfg, [{ agent: b, from: P.addDays(D1.date, 1), to: P.addDays(D1.date, 1), type: 'RS' }], free, D1.date, b);
+  assert(veille.ok && veille.warns.some(w => /la veille/.test(w)));
+  console.log('échange de J0 : OK (don ' + a + ' → ' + b + ', échange ' + X.date + ' ↔ ' + Y.date + ', verrou, refus, alertes)');
+}
+
 // ---- journées figées : conservées à l'identique à la régénération, le reste est recalculé
 {
   const month = '2027-02', base = bases[month], monthDays = all.filter(d => d.date.startsWith(month));
