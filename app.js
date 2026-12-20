@@ -548,22 +548,20 @@
     if (!d || !d.assign[a]) { box.innerHTML = ''; return; }
     if (d.role === 'J0') { suggestJ0(box, d, a); return; }
     const counters = statsFor(ui.month).after;
-    const list = Object.keys(d.assign).filter(function (b) { return b !== a; }).map(function (b) { return swapInfo(d, a, b, counters); }).filter(function (o) { return !o.same; });
-    if (!list.length) { box.innerHTML = '<p class="muted">Aucun échange utile pour ' + esc(a) + ' ce jour-là (vacations identiques).</p>'; return; }
+    const list = Object.keys(d.assign).filter(function (b) { return b !== a; }).map(function (b) { return swapInfo(d, a, b, counters); });
     list.sort(function (p, q) { return (p.cdtKo - q.cdtKo) || (p.delta - q.delta); });
     const verdict = function (o) { const v = swapVerdict(o); return '<span class="' + v[0] + '">' + v[1] + '</span>'; };
     box.innerHTML = '<p class="muted" style="margin-bottom:4px">Échanges possibles pour <b>' + esc(a) + '</b> (' + esc(slotLabel(d.assign[a])) + '), du plus équitable au moins équitable — cliquez pour choisir l\'agent B :</p><div class="sw-list">' +
       list.map(function (o) {
-        return '<button class="btn sec sw-pick" data-act="sw-pick" data-b="' + esc(o.b) + '"><b>' + esc(o.b) + '</b> · ' + esc(slotLabel(o.slot)) + ' · ' + verdict(o) + '</button>';
+        return '<button class="btn sec sw-pick" data-act="sw-pick" data-b="' + esc(o.b) + '"><b>' + esc(o.b) + '</b> · ' + esc(slotLabel(o.slot)) + (o.sameHours ? ' · mêmes horaires' : '') + ' · ' + verdict(o) + '</button>';
       }).join('') + '</div>';
   }
-  // Échange de a et b le jour d : vacations identiques ?, rang 1 retiré à un chef de tour ?, impact sur l'équité (compteurs cumulés)
+  // Échange de a et b le jour d : mêmes horaires ? (l'échange reste permis, par exemple pour changer le chef du J1 ; Damien, 20/12/2026), rang 1 retiré à un chef de tour ?, impact sur l'équité (compteurs cumulés)
   function swapInfo(d, a, b, counters) {
-    const x = d.assign[a], y = d.assign[b], nc = state.cfg.nightCount;
+    const x = d.assign[a], y = d.assign[b];
     const cdt = function (id) { return !!(d.cdt && d.cdt[id]); };
-    const same = x.range === y.range && !!x.n1 === !!y.n1 && !!x.meal === !!y.meal && x.kind === y.kind && (x.rank <= nc) === (y.rank <= nc);
     const cdtKo = (x.rank === 1 && cdt(a) && !cdt(b)) || (y.rank === 1 && cdt(b) && !cdt(a));
-    return { b: b, delta: P.swapImpact(state.cfg, counters || statsFor(ui.month).after, d, a, b), same: same, cdtKo: cdtKo, slot: y };
+    return { b: b, delta: P.swapImpact(state.cfg, counters || statsFor(ui.month).after, d, a, b), sameHours: x.range === y.range, cdtKo: cdtKo, slot: y };
   }
   function swapVerdict(o) { // [classe, texte]
     if (o.cdtKo) return ['bad', '⚠ rang 1 sans chef de tour'];
@@ -625,9 +623,10 @@
     if (ps[0] !== pd[0] || ps[1] === pd[1]) return;
     if (!d || !d.assign[ps[1]] || !d.assign[pd[1]]) return;
     const a = ps[1], b = pd[1], x = d.assign[a], y = d.assign[b], o = swapInfo(d, a, b);
-    if (o.same) { toast(a + ' et ' + b + ' ont la même vacation le ' + fmtDay(d.date) + ' : rien à échanger.'); return; }
     const line = function (id, as) { return id + ' prend ' + slotLabel(as) + ' (' + P.fmtRange(as.range) + ')'; };
-    const msg = 'Échanger les vacations du ' + fmtDay(d.date) + ' ?\n\n' + line(a, y) + '\n' + line(b, x) + '\n\nÉquité : ' + swapVerdict(o)[1] +
+    const msg = 'Échanger les vacations du ' + fmtDay(d.date) + ' ?\n\n' + line(a, y) + '\n' + line(b, x) +
+      (o.sameHours ? '\n(mêmes horaires : seul le rang' + (!!x.n1 !== !!y.n1 || !!x.meal !== !!y.meal ? ', la N1 ou le repas' : '') + ' change)' : '') +
+      (!o.cdtKo && (x.rank === 1 || y.rank === 1) ? '\n\nChef de tour du ' + d.role + ' : ' + (x.rank === 1 ? b + ' à la place de ' + a : a + ' à la place de ' + b) : '') + '\n\nÉquité : ' + swapVerdict(o)[1] +
       (o.cdtKo ? '\nLe rang 1 ne serait plus tenu par un chef de tour.' : '') +
       '\n\nLe mois sera figé ❄ et les deux vacations verrouillées 🔒 (bouton « Annuler » pour revenir en arrière).';
     if (confirm(msg)) doSwap(false, { date: d.date, a: a, b: b });

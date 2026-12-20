@@ -434,6 +434,17 @@ all.filter(d => d.role === 'J3').forEach(d => {
   assert(P.swapImpact(cfg, heavy, day, a, b) < 0, 'retirer une nuit à un agent surchargé doit rééquilibrer');
   const light = JSON.parse(JSON.stringify(counters)); light[a].nights -= 6; light[b].nights += 6;
   assert(P.swapImpact(cfg, light, day, a, b) > 0, 'donner une nuit à un agent déjà chargé doit déséquilibrer');
+  // mêmes horaires, deux chefs de tour : seul le « -1 » change de main (Damien, 20/12/2026)
+  const j1 = { date: '2027-03-01', dayType: 'weekday', role: 'J1', cdt: { A1: true, A4: true }, assign: {
+    A1: { slot: 'J1-1', kind: 'J1', rank: 1, range: '07:00-15:00' }, A4: { slot: 'J1-2', kind: 'J1', rank: 2, range: '07:00-15:00' }, A3: { slot: 'J1-3', kind: 'J1', rank: 3, range: '07:00-15:00' } } };
+  const k = JSON.parse(JSON.stringify(counters)); k.A1.r1 += 5; k.A4.r1 -= 5;
+  assert(P.swapImpact(cfg, k, j1, 'A1', 'A4') < 0, 'passer le -1 au chef de tour en retard doit rééquilibrer');
+  k.A1.r1 -= 10; k.A4.r1 += 10;
+  assert(P.swapImpact(cfg, k, j1, 'A1', 'A4') > 0 && Math.abs(P.swapImpact(cfg, k, j1, 'A1', 'A4') - P.swapImpact(cfg, k, j1, 'A4', 'A1')) < 1e-9);
+  assert.strictEqual(P.swapImpact(cfg, k, j1, 'A4', 'A3'), 0, 'mêmes horaires sans rang 1 : neutre');
+  const before = P.computeCounters([j1], cfg, {}); P.swapAgents(j1, 'A1', 'A4'); const after = P.computeCounters([j1], cfg, {});
+  assert.strictEqual(j1.assign.A4.slot, 'J1-1'); assert.strictEqual(before.A1.r1 - after.A1.r1, 1); assert.strictEqual(after.A4.r1 - before.A4.r1, 1);
+  P.checkCdt(j1); assert(!j1.warnings.length, 'un autre chef de tour au rang 1 : pas d\'alerte');
   console.log('impact d\'un échange : OK');
 }
 

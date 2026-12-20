@@ -1130,6 +1130,15 @@
         delta += W[key[1]] / 2 * ((dev + p[1]) * (dev + p[1]) - dev * dev);
       });
     });
+    // « -1 » des chefs de tour : le rang 1 ne compte que pour un CDT (changer le chef du J1, par exemple)
+    if ((x.rank === 1) !== (y.rank === 1) && day.role !== 'J0') {
+      const r1 = teamRef(counters, reg, cfg, ['r1']), gain = y.rank === 1 ? 1 : -1; // gain de a
+      [[a, gain], [b, -gain]].forEach(function (p) {
+        if (reg.indexOf(p[0]) < 0 || !(day.cdt && day.cdt[p[0]])) return;
+        const dev = devFrom(counters[p[0]], 'r1', r1, cfg);
+        delta += W.r1 / 2 * ((dev + p[1]) * (dev + p[1]) - dev * dev);
+      });
+    }
     return delta;
   }
 
