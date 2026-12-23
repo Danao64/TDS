@@ -10,4 +10,4 @@
 .DS_Store
 
 # Notes de travail locales (contiennent les trigrammes de l'équipe) : non publiées
-CLAUDE.md
+CLAUDE*.md
