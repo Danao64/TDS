@@ -25,6 +25,7 @@ Application web statique (HTML/JS, sans serveur) pour générer le planning mens
 **Types d'absence** (onglet Demandes) :
 - **Congé fractionné (CF)** : sur les jours saisis (c'est l'ancien « Congé » ; les demandes existantes sont converties automatiquement).
 - **Congé cycle (Cyc)** : une seule date du cycle suffit, le congé couvre les 6 jours du cycle (du J1 au 6e jour). Il n'est affiché « Cyc » que sur les jours officiellement travaillés (J1, J2, J3) ; le 6e jour, l'agent n'est pas disponible pour le J0. Seuls les 3 jours travaillés comptent comme jours d'absence pour l'équité.
+- **Congé exceptionnel (Exc)** : affiché « Exc » sur les jours posés. Il se comporte comme un congé : pas de J0 la veille, rubrique « Congés » du mail de dépôt, possible sur un TDS publié. Il est décompté sur le quota alpha comme les autres congés (case à cocher dans Paramètres › Quotas d'absences) et n'entre pas dans les soldes annuels de CF et de congés cycle.
 - **Récups RS, RMT, RPT** : utilisables comme absences ; leurs règles propres seront ajoutées plus tard. « Récup (non précisée) » reste disponible pour les anciennes demandes.
 - **Soldes de congés et de récups** (Statistiques, Planning individuel) : pour chaque agent et chaque année, le reste à poser, en prévision au 31 décembre (toutes les demandes déjà saisies, même futures, et les J0 de tous les mois générés).
   - **Congés** : 19 CF (1 par jour de vacation J1, J2 ou J3 posé) et 3 congés cycle (1 par cycle), remis à neuf chaque 1er janvier.

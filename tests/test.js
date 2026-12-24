@@ -600,6 +600,21 @@ all.filter(d => d.role === 'J3').forEach(d => {
   assert.strictEqual(q.used, 0, 'AM hors quota'); assert.strictEqual(q2.used, 1);
   console.log('arrêt maladie : OK (AM affiché, hors quotas)');
 }
+// ---- congé exceptionnel (EXC, Damien 24/12/2026) : affiché « Exc », congé (pas de J0 la veille, mail « Congés »), décompté sur alpha, hors soldes
+{
+  assert.strictEqual(P.requestSpan(cfg, { agent: 'A2', from: '2027-03-01', type: 'Exceptionnel' }).type, 'EXC');
+  assert.strictEqual(P.requestSpan(cfg, { agent: 'A2', from: '2027-03-01', type: 'congé exceptionnel' }).type, 'EXC');
+  const res = P.generateMonth(cfg, [{ agent: 'A2', from: '2027-03-01', to: '2027-03-03', type: 'EXC' }], {}, '2027-03', null, []);
+  const d = res.days.find(x => x.date === '2027-03-02');
+  assert.strictEqual(d.absent.A2, 'Exc'); assert.strictEqual(d.absentType.A2, 'EXC'); assert(!d.assign.A2);
+  const qe = P.quotaCheck(cfg, '2027-03-02', 'J1', 'weekday', ['EXC']);
+  assert.strictEqual(qe.used, 1, 'EXC décompté sur le quota'); assert(!qe.onBeta, 'EXC sur alpha, pas sur bêta');
+  const mail = P.buildLeaveMail(cfg, [{ agent: 'A2', from: '2027-03-01', to: '2027-03-01', type: 'EXC' }]);
+  assert(/CONGÉS \(1\)/.test(mail.body) && /A2 \(congé exceptionnel\)/.test(mail.body), 'EXC dans le mail, rubrique Congés');
+  const lb = P.leaveBalance(cfg, [{ agent: 'A2', from: '2027-03-01', to: '2027-03-03', type: 'EXC' }], [], 2027, 2027).A2;
+  assert.strictEqual(lb.CF.pose + lb.CYC.pose, 0, 'EXC hors soldes CF / cycle');
+  console.log('congé exceptionnel : OK (Exc affiché, décompté sur alpha, mail Congés, hors soldes)');
+}
 
 // ---- aperçu d'un mois non généré : structure du cycle et demandes
 {

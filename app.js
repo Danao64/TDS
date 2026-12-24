@@ -7,7 +7,7 @@
   const FIRST_MONTH = '2027-01', FIRST_DAY = '2027-01-01';
   const MONTHS_FR = ['JANVIER', 'FÉVRIER', 'MARS', 'AVRIL', 'MAI', 'JUIN', 'JUILLET', 'AOÛT', 'SEPTEMBRE', 'OCTOBRE', 'NOVEMBRE', 'DÉCEMBRE'];
   const DOW = ['Di', 'Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa'];
-  const TYPES = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup (non précisée)', FORM: 'Formation (valeur : code, ex. GB)', ABS: 'Autre absence', AM: 'Arrêt maladie', RENFORT: 'Renfort disponible', VEUT: 'Souhaite', EVITE: 'Évite', FIXE: 'Créneau imposé', CDT: 'Chef de tour (sur la période)' };
+  const TYPES = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', EXC: 'Congé exceptionnel (Exc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup (non précisée)', FORM: 'Formation (valeur : code, ex. GB)', ABS: 'Autre absence', AM: 'Arrêt maladie', RENFORT: 'Renfort disponible', VEUT: 'Souhaite', EVITE: 'Évite', FIXE: 'Créneau imposé', CDT: 'Chef de tour (sur la période)' };
   const COUNTER_FIELDS = [['hours', 'Heures'], ['nights', 'Nuits'], ['n1', 'N1 🌙'], ['meal', 'Repas 🍽️'], ['evenings', 'Soirées J3'], ['nightWE', 'Nuits WE/férié'], ['j0', 'J0'], ['r1', 'CDT']];
 
   /* ---------- État ---------- */
@@ -69,6 +69,10 @@
   if (!state.quotaFormV) { // les formations comptent désormais sur le quota (bêta d'abord, puis alpha)
     if (state.cfg.quotaTypes && state.cfg.quotaTypes.indexOf('FORM') < 0) state.cfg.quotaTypes.push('FORM');
     state.quotaFormV = 1;
+  }
+  if (!state.quotaExcV) { // congé exceptionnel décompté sur le quota alpha (Damien, 24/12/2026)
+    if (state.cfg.quotaTypes && state.cfg.quotaTypes.indexOf('EXC') < 0) state.cfg.quotaTypes.push('EXC');
+    state.quotaExcV = 1;
   }
   if (!state.cfg.j0RangeSunday) state.cfg.j0RangeSunday = '10:00-18:00'; // J0 du dimanche / férié (note de service)
   if (!state.cfg.tablesCreuse) state.cfg.tablesCreuse = JSON.parse(JSON.stringify(P.DEFAULT_TABLES_CREUSE)); // grilles de période creuse (ajout)
@@ -431,7 +435,7 @@
     return h + '</tbody></table></div><p class="muted"><b>Cliquez sur une case</b> pour poser une demande (congé, récup, formation, souhait…) ou supprimer celle du jour. Case vide teintée = agent disponible ce jour-là · gris = absence (libellé de la demande) · ♥ souhaite / ✕ évite · 📌 créneau imposé · sous le rôle : disponibles / BC, ⚠ effectif insuffisant, sans chef de tour, nuits non couvertes ou quota dépassé.</p>';
   }
   /* ---------- Planning individuel : vue, impression, export calendrier (.ics) ---------- */
-  const ABS_NAME = { CF: 'Congé fractionné', CYC: 'Congé cycle', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup', FORM: 'Formation', ABS: 'Absence', AM: 'Arrêt maladie',
+  const ABS_NAME = { CF: 'Congé fractionné', CYC: 'Congé cycle', EXC: 'Congé exceptionnel', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup', FORM: 'Formation', ABS: 'Absence', AM: 'Arrêt maladie',
     C: 'Congé' }; // C : anciens plannings
   function absText(d, id) { // libellé complet d'une absence (formation : « Formation GB »)
     const code = d.absent[id], type = (d.absentType && d.absentType[id]) || code;
@@ -674,9 +678,9 @@
   /* ---------- Demandes depuis la grille du Planning équipe (Damien, 01/12/2026) ----------
    * Clic sur la case d'un agent un jour de cycle : petit menu avec les demandes déjà posées ce jour-là (suppression)
    * et l'ajout d'une demande (type, valeur, jusqu'au, note). Même traitement que dans l'onglet Demandes. */
-  const CR_TYPES = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'FORM', 'AM', 'ABS', 'VEUT', 'EVITE', 'FIXE', 'CDT'];
-  const CR_PUBLISHED = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'FORM', 'AM', 'ABS']; // mois publié : absences seulement
-  const CR_LABEL = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup', FORM: 'Formation', ABS: 'Autre absence', AM: 'Arrêt maladie',
+  const CR_TYPES = ['CF', 'CYC', 'EXC', 'RS', 'RMT', 'RPT', 'FORM', 'AM', 'ABS', 'VEUT', 'EVITE', 'FIXE', 'CDT'];
+  const CR_PUBLISHED = ['CF', 'CYC', 'EXC', 'RS', 'RMT', 'RPT', 'FORM', 'AM', 'ABS']; // mois publié : absences seulement
+  const CR_LABEL = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', EXC: 'Congé exceptionnel (Exc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup', FORM: 'Formation', ABS: 'Autre absence', AM: 'Arrêt maladie',
     VEUT: 'Souhaite', EVITE: 'Évite', FIXE: 'Créneau imposé', CDT: 'Chef de tour', RENFORT: 'Renfort disponible', C: 'Congé' };
   let cr = null; // case ouverte : { date, id, role, n }
   function crPop() {

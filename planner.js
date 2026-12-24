@@ -88,7 +88,7 @@
     creuse: { weekday: { J1: 6, J2: 6, J3: 6 }, saturday: { J1: 5, J2: 6, J3: 5 }, sunday: { J1: 5, J2: 6, J3: 6 } }
   };
   // Types d'absence décomptés sur le quota (réglable) : congés, récups et formations ; autres absences non comptées.
-  const DEFAULT_QUOTA_TYPES = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'REC', 'FORM'];
+  const DEFAULT_QUOTA_TYPES = ['CF', 'CYC', 'EXC', 'RS', 'RMT', 'RPT', 'REC', 'FORM']; // EXC : congé exceptionnel, sur alpha (Damien, 24/12/2026)
   function quotaKey(cfg, k) { return periodOf(cfg, k) === 'option' ? 'normal' : 'creuse'; }
   // Cardinal d'équipe : réglé dans les paramètres (cfg.cardinal), sinon nombre d'agents hors renforts.
   function cardinalOf(cfg) { return +cfg.cardinal > 0 ? +cfg.cardinal : cfg.agents.filter(function (a) { return !a.renfort; }).length; }
@@ -298,6 +298,8 @@
     // congés : fractionné (CF, type par défaut, ancien « C ») ou cycle complet (Cyc)
     c: 'CF', cf: 'CF', conge: 'CF', conges: 'CF', cp: 'CF', fractionne: 'CF', 'conge fractionne': 'CF',
     cyc: 'CYC', cycle: 'CYC', 'conge cycle': 'CYC',
+    // congé exceptionnel (Damien, 24/12/2026)
+    exc: 'EXC', exceptionnel: 'EXC', 'conge exceptionnel': 'EXC',
     // récupérations : RS, RMT, RPT (règles propres à venir) ; REC = récup non précisée (anciennes demandes)
     rs: 'RS', rmt: 'RMT', rpt: 'RPT',
     rec: 'REC', recup: 'REC', rcp: 'REC', recuperation: 'REC',
@@ -312,11 +314,13 @@
   };
   function normalizeType(t) { return TYPE_ALIASES[normValue(t)] || null; }
   // AM = arrêt maladie (Damien, 03/12/2026) : absence imprévue, hors quotas alpha / bêta et hors règle « pas de J0 la veille »
-  const ABSENCE_TYPES = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'REC', 'FORM', 'ABS', 'AM'];
+  // EXC = congé exceptionnel (Damien, 24/12/2026) : un congé (pas de J0 la veille, mail « Congés »), décompté sur alpha
+  // comme les autres congés, hors soldes annuels
+  const ABSENCE_TYPES = ['CF', 'CYC', 'EXC', 'RS', 'RMT', 'RPT', 'REC', 'FORM', 'ABS', 'AM'];
   // Congés et récups : pas de J0 la veille (règle souple, Damien 26/11/2026)
-  const LEAVE_TYPES = ['CF', 'CYC', 'RS', 'RMT', 'RPT', 'REC'];
+  const LEAVE_TYPES = ['CF', 'CYC', 'EXC', 'RS', 'RMT', 'RPT', 'REC'];
   // Libellé affiché dans le planning (une formation affiche son code, ex. « GB »)
-  const ABSENCE_CODE = { CF: 'CF', CYC: 'Cyc', RS: 'RS', RMT: 'RMT', RPT: 'RPT', REC: 'REC', FORM: 'FORM', ABS: 'ABS', AM: 'AM' };
+  const ABSENCE_CODE = { CF: 'CF', CYC: 'Cyc', EXC: 'Exc', RS: 'RS', RMT: 'RMT', RPT: 'RPT', REC: 'REC', FORM: 'FORM', ABS: 'ABS', AM: 'AM' };
   function absenceLabel(type, value) {
     const v = String(value || '').trim();
     return type === 'FORM' && v ? v : ABSENCE_CODE[type] || type;
@@ -1220,8 +1224,8 @@
 
   /* ---------- Mail de dépôt des demandes d'absence ---------- */
   const MAIL_TITLES = { C: 'Congés', REC: 'Récupérations', FORM: 'Formations', ABS: 'Autres absences' };
-  const MAIL_GROUP = { CF: 'C', CYC: 'C', RS: 'REC', RMT: 'REC', RPT: 'REC', REC: 'REC', FORM: 'FORM', ABS: 'ABS' };
-  const MAIL_SUB = { CF: 'CF', CYC: 'congé cycle', RS: 'RS', RMT: 'RMT', RPT: 'RPT' };
+  const MAIL_GROUP = { CF: 'C', CYC: 'C', EXC: 'C', RS: 'REC', RMT: 'REC', RPT: 'REC', REC: 'REC', FORM: 'FORM', ABS: 'ABS' };
+  const MAIL_SUB = { CF: 'CF', CYC: 'congé cycle', EXC: 'congé exceptionnel', RS: 'RS', RMT: 'RMT', RPT: 'RPT' };
   function fmtFr(k) { return k.slice(8, 10) + '/' + k.slice(5, 7) + '/' + k.slice(0, 4); }
   // opts : types, from, to, onlyUnsent, greeting, signature, subject
   function buildLeaveMail(cfg, requests, opts) {
