@@ -128,6 +128,10 @@
   // Compteurs cumulés en continu depuis le début (compteurs initiaux + tous les mois précédents) :
   // jamais de remise à zéro au 1er janvier, un retard de fin d'année se rattrape l'année suivante.
   function countersBefore(month) { return P.computeCounters(daysBefore(month), state.cfg, initialCounters()); }
+  // Soldes de congés et de récups de l'année (prévision au 31/12, J0 de tous les mois générés)
+  function allDays() { return sortedMonths().reduce(function (acc, m) { return acc.concat(state.months[m].days); }, []); }
+  function leaveFor(year) { return P.leaveBalance(state.cfg, state.requests, allDays(), year, FIRST_DAY.slice(0, 4)); }
+  const LEAVE_LABEL = { CF: 'CF', CYC: 'congé cycle', RS: 'RS', RPT: 'RPT', RMT: 'RMT' };
   function statsFor(month) {
     const before = countersBefore(month);
     const after = P.computeCounters(state.months[month].days, state.cfg, before);
@@ -470,7 +474,7 @@
     lines.forEach(function (l) { if (l.as) { work++; hours += P.parseRange(l.as.range).dur / 60; } });
     let h = '<div class="card agent-card">' +
       '<h2 class="agent-title">' + esc(ui.agent) + ' — ' + monthLabel(ui.month) + '</h2>' +
-      '<p class="muted">' + work + ' vacation(s), ' + num(hours) + ' h' + (lines.length > work ? ', ' + (lines.length - work) + ' jour(s) d\'absence' : '') + '. Le fichier .ics s\'importe dans le calendrier du téléphone (iPhone : ouvrir le fichier ; Google Agenda : Paramètres › Importer).</p>';
+      '<p class="muted">' + work + ' vacation(s), ' + num(hours) + ' h' + (lines.length > work ? ', ' + (lines.length - work) + ' jour(s) d\'absence' : '') + '. Le fichier .ics s\'importe dans le calendrier du téléphone (iPhone : ouvrir le fichier ; Google Agenda : Paramètres › Importer).</p>' + leaveLine(ui.agent, +ui.month.slice(0, 4));
     if (!lines.length) return h + '<p class="muted">Aucune vacation ce mois-ci.</p></div>';
     h += '<table class="list agent-list"><thead><tr><th>Date</th><th>Vacation</th><th>Horaires</th><th>Nuit</th></tr></thead><tbody>';
     lines.forEach(function (l) {
@@ -747,7 +751,7 @@
     if (mm && mm.published && DAY_TYPES.indexOf(type) >= 0) {
       // TDS publié : congé / récup refusés si le quota alpha / bêta ou l'effectif ne le permet pas (sauf confirmation) ;
       // un arrêt maladie est toujours posé (imprévu), avec les éventuels problèmes dans la fenêtre
-      if (bad && bad.length && type !== 'AM' && !confirm('⚠ Cette demande pose problème :\n\n' + bad.map(function (b) { return fmtDay(b.date) + ' (' + b.role + ') : ' + b.problems.join(', '); }).join('\n') +
+      if (bad && (bad.length || bad.leave) && type !== 'AM' && !confirm('⚠ Cette demande pose problème :\n\n' + bad.map(function (b) { return fmtDay(b.date) + ' (' + b.role + ') : ' + b.problems.join(', '); }).concat(bad.leave ? [bad.leave] : []).join('\n') +
         '\n\nLe TDS est publié. Poser quand même cette demande ?')) {
         undo(); crClose(); toast('Demande non posée.'); return;
       }
@@ -756,7 +760,8 @@
       return;
     }
     save(); crClose(); keepScroll(renderPlanning);
-    toast(bad && bad.length ? '⚠ ' + r.agent + ' absent : ' + fmtDay(bad[0].date) + ' (' + bad[0].role + ') ' + bad[0].problems.join(', ') + (bad.length > 1 ? ' — et ' + (bad.length - 1) + ' autre(s) jour(s).' : '.')
+    toast(bad && bad.length ? '⚠ ' + r.agent + ' absent : ' + fmtDay(bad[0].date) + ' (' + bad[0].role + ') ' + bad[0].problems.join(', ') + (bad.length > 1 ? ' — et ' + (bad.length - 1) + ' autre(s) jour(s).' : '.') + (bad.leave ? ' ⚠ ' + bad.leave + '.' : '')
+      : bad && bad.leave ? '⚠ Demande ajoutée, mais ' + bad.leave + ' (' + r.agent + ').'
       : 'Demande ajoutée : ' + r.agent + ', ' + reqSummary(r) + (mm && mm.pending ? '. Cliquez sur « Mettre à jour ces journées » pour l\'appliquer.' : mm && mm.stale ? '. Mois à régénérer.' : '.'));
   }
   function crDel(i) {
@@ -974,8 +979,32 @@
     let h = '<div class="card"><div class="row"><label>Cumul jusqu\'à la fin de<select id="st-month">' +
       months.map(function (m) { return '<option' + (m === ui.statMonth ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label></div>' +
       '<p class="muted">Cumul = compteurs initiaux + tous les mois générés jusqu\'au mois choisi (pas de remise à zéro au 1er janvier). Sous chaque valeur : « ce mois » et l\'écart au taux d\'équipe rapporté aux jours travaillés (rouge = trop chargé, bleu = moins chargé). « CDT » : J1-1, J2-1, J3-1 tenus par chaque chef de tour, répartis entre chefs de tour au prorata de leurs jours travaillés en tant que chef de tour.</p></div>';
-    el.innerHTML = h + '<div class="card" style="overflow:auto">' + statsTableHtml(ui.statMonth) + '</div>';
+    el.innerHTML = h + '<div class="card" style="overflow:auto">' + statsTableHtml(ui.statMonth) + '</div>' + leaveTableHtml(+ui.statMonth.slice(0, 4));
     $('#st-month').onchange = function (e) { ui.statMonth = e.target.value; renderStats(); };
+  }
+  // Soldes de congés et de récups de l'année (Damien, 24/12/2026)
+  function leaveTableHtml(year) {
+    const lb = leaveFor(year);
+    const cell = function (o, conge) {
+      const cls = o.reste < 0 ? ' class="bad"' : '';
+      const sub = conge ? 'posés ' + num(o.pose) + ' / ' + num(o.droit)
+        : (o.report ? 'report ' + num(o.report) + ' · ' : '') + 'acquis ' + num(o.acquis) + ' · posées ' + num(o.pose) + (o.expire > 0 ? '<br><span class="warn">dont ' + num(o.expire) + ' avant le 31/12</span>' : '');
+      return '<td' + cls + '><b>' + num(o.reste) + '</b><small>' + sub + '</small></td>';
+    };
+    let h = '<div class="card" style="overflow:auto"><h2 style="margin-top:0">Congés et récups ' + year + ' <small class="muted">(reste à poser, prévision au 31/12)</small></h2>' +
+      '<table class="stats" style="width:100%"><thead><tr><th>Agent</th><th>CF</th><th>Congés cycle</th><th>RS</th><th>RPT</th><th>RMT</th><th title="J0 crédités dans l\'année (mois générés)">J0 → récups</th></tr></thead><tbody>';
+    sortedAgents().forEach(function (a) {
+      const o = lb[a.id]; if (!o) return;
+      const rpt = Math.ceil(2 * o.j0 / 3);
+      h += '<tr><td>' + esc(a.id) + '</td>' + cell(o.CF, true) + cell(o.CYC, true) + cell(o.RS) + cell(o.RPT) + cell(o.RMT) +
+        '<td>' + o.j0 + '<small>' + rpt + ' RPT, ' + (o.j0 - rpt) + ' RS</small></td></tr>';
+    });
+    return h + '</tbody></table><p class="muted">Reste = droits − demandes déjà saisies pour l\'année (même futures). En rouge : plus de jours posés que de droits. « Dont … avant le 31/12 » : récups de l\'année d\'avant, perdues si elles ne sont pas posées avant la fin de l\'année. Droits, reports et forfaits : Paramètres › Congés et récups.</p></div>';
+  }
+  function leaveLine(id, year) {
+    const o = leaveFor(year)[id]; if (!o) return '';
+    const part = function (t) { const x = o[t]; return '<span' + (x.reste < 0 ? ' class="bad"' : '') + '>' + LEAVE_LABEL[t] + ' ' + num(x.reste) + (t === 'CF' || t === 'CYC' ? ' / ' + num(x.droit) : '') + '</span>'; };
+    return '<p class="leave-line"><b>Reste à poser en ' + year + '</b> (prévision) : ' + ['CF', 'CYC', 'RS', 'RPT', 'RMT'].map(part).join(' · ') + '</p>';
   }
   // Tableau des statistiques cumulées jusqu'à la fin du mois (onglet Statistiques et impression du planning)
   function statsTableHtml(month) {
@@ -1055,7 +1084,8 @@
           if (REQ_NEUTRAL.indexOf(inp.dataset.f) < 0) {
             requestChanged([old, r]);
             const bad = requestChecks()[+tr.dataset.i];
-            if (bad && bad.length) toast('⚠ ' + r.agent + ' absent : ' + fmtDay(bad[0].date) + ' (' + bad[0].role + ') ' + bad[0].problems.join(', ') + (bad.length > 1 ? ' — et ' + (bad.length - 1) + ' autre(s) jour(s).' : '.'));
+            if (bad && bad.length) toast('⚠ ' + r.agent + ' absent : ' + fmtDay(bad[0].date) + ' (' + bad[0].role + ') ' + bad[0].problems.join(', ') + (bad.length > 1 ? ' — et ' + (bad.length - 1) + ' autre(s) jour(s).' : '.') + (bad.leave ? ' ⚠ ' + bad.leave + '.' : ''));
+            else if (bad && bad.leave) toast('⚠ ' + r.agent + ' : ' + bad.leave + '. La demande est gardée ; vérifiez les droits dans Paramètres › Congés et récups.');
           }
           save(); if (['agent', 'from', 'to', 'type'].indexOf(inp.dataset.f) >= 0) renderRequests();
         };
@@ -1066,11 +1096,11 @@
   /* ---------- Contrôle des demandes d'absence : effectif des jours couverts ---------- */
   const ABS_TYPES = P.ABSENCE_TYPES;
   function requestChecks() { // index de la demande -> jours à problème (ou [] si tout va bien, null si sans objet)
-    const out = {}, abs = [];
+    const out = {}, abs = [], lb = {};
     state.requests.forEach(function (r, i) {
       const sp = P.requestSpan(state.cfg, r);
       if (!sp || ABS_TYPES.indexOf(sp.type) < 0) { out[i] = null; return; }
-      abs.push({ i: i, from: sp.from, to: sp.to, cyc: sp.type === 'CYC' });
+      abs.push({ i: i, from: sp.from, to: sp.to, cyc: sp.type === 'CYC', leave: leaveOver(r, sp, lb) });
     });
     if (!abs.length) return out;
     const from = abs.reduce(function (m, x) { return x.from < m ? x.from : m; }, abs[0].from);
@@ -1085,18 +1115,32 @@
       }
       bad.cycle = x.cyc ? [x.from, x.to] : null;
       bad.maxQ = x.maxQ || null;
+      bad.leave = x.leave;
       out[x.i] = bad;
     });
     return out;
+  }
+  // Congé ou récup posé au-delà du solde de l'année (alerte, la demande reste possible) ; lb = cache par année
+  function leaveOver(r, sp, lb) {
+    if (!LEAVE_LABEL[sp.type]) return '';
+    const id = String(r.agent || '').trim().toUpperCase(), years = [];
+    for (let y = +sp.from.slice(0, 4); y <= +sp.to.slice(0, 4); y++) years.push(y);
+    return years.map(function (y) {
+      if (y < +FIRST_DAY.slice(0, 4)) return '';
+      if (!lb[y]) lb[y] = leaveFor(y);
+      const o = lb[y][id] && lb[y][id][sp.type];
+      return o && o.reste < 0 ? 'solde ' + LEAVE_LABEL[sp.type] + ' ' + y + ' dépassé (' + num(o.reste) + ')' : '';
+    }).filter(Boolean).join(', ');
   }
   function fmtDay(k) { return DOW[P.dow(k)] + ' ' + k.slice(8) + '/' + k.slice(5, 7); }
   function checkCell(bad) {
     if (bad === null || bad === undefined) return '<td></td>';
     const cyc = bad.cycle ? '<small class="muted">cycle du ' + fmtDay(bad.cycle[0]) + ' au ' + fmtDay(bad.cycle[1]) + '</small><br>' : '';
     const qt = bad.maxQ ? ' Quota le plus chargé : ' + bad.maxQ.used + ' absence(s) sur alpha pour un alpha de ' + bad.maxQ.alpha + (bad.maxQ.onBeta ? ', ' + bad.maxQ.onBeta + ' sur bêta' : '') + ' (' + fmtDay(bad.maxQ.date) + ').' : '';
-    if (!bad.length) return '<td class="chk-ok" title="Effectif suffisant, quota d\'absences respecté et chef de tour présent tous les jours de cycle couverts.' + esc(qt) + '">' + cyc + '✓' + (bad.maxQ ? ' <small class="muted">' + bad.maxQ.used + '/' + bad.maxQ.alpha + '</small>' : '') + '</td>';
+    const lv = bad.leave ? '<span class="warn" title="Droits et reports : Paramètres › Congés et récups">⚠ ' + esc(bad.leave) + '</span><br>' : '';
+    if (!bad.length) return '<td class="chk-ok" title="Effectif suffisant, quota d\'absences respecté et chef de tour présent tous les jours de cycle couverts.' + esc(qt) + '">' + cyc + lv + '✓' + (bad.maxQ ? ' <small class="muted">' + bad.maxQ.used + '/' + bad.maxQ.alpha + '</small>' : '') + '</td>';
     const txt = bad.map(function (b) { return fmtDay(b.date) + ' (' + b.role + ') : ' + b.problems.join(', '); });
-    return '<td class="chk-bad" title="' + esc(txt.join('\n')) + '">' + cyc + '⚠ ' + esc(txt[0]) + (txt.length > 1 ? ' <small>+' + (txt.length - 1) + ' jour(s)</small>' : '') + '</td>';
+    return '<td class="chk-bad" title="' + esc(txt.join('\n')) + '">' + cyc + lv + '⚠ ' + esc(txt[0]) + (txt.length > 1 ? ' <small>+' + (txt.length - 1) + ' jour(s)</small>' : '') + '</td>';
   }
   const REQ_NEUTRAL = ['note', 'sent']; // champs sans effet sur le planning
   function reqMonth(r) { const d = P.normalizeDate(r.from); return d ? d.slice(0, 7) : null; }
@@ -1280,6 +1324,17 @@
     sortedAgents().forEach(function (a) { h += agentRow(a); });
     h += '</tbody></table></div><button class="btn sec" data-act="ag-add">+ Agent</button>' +
       '<p class="muted"><b>Ordre</b> : glisser une ligne par la poignée ⠿, ou utiliser ▲ ▼ ; l\'ordre est enregistré aussitôt et repris dans les plannings et les statistiques. Les CDT restent en tête de liste. <b>CDT</b> (chef de tour) : seul un CDT peut tenir J1-1, J2-1 et J3-1 ; s\'il n\'y en a aucun de disponible ce jour-là, une alerte est affichée. <b>Renfort</b> : jamais planifié, sauf les jours saisis dans l\'onglet Demandes (type « Renfort disponible »).</p></div>';
+    const lv = Object.assign({}, P.DEFAULT_LEAVE, c.leave || {}), la = c.leaveAgents || {};
+    h += '<div class="card"><h2 style="margin-top:0">Congés et récups</h2><div class="row">' +
+      '<label>Congés fractionnés (CF) par an<input type="number" min="0" id="p-lv-cf" value="' + lv.cf + '" style="width:80px"></label>' +
+      '<label>Congés cycle par an<input type="number" min="0" id="p-lv-cyc" value="' + lv.cycles + '" style="width:80px"></label>' +
+      '<label>RPT de début d\'année (tous)<input type="number" min="0" id="p-lv-rpt" value="' + lv.rptYear + '" style="width:80px"></label></div>' +
+      '<div style="overflow:auto"><table class="list" id="lv-table"><thead><tr><th>Agent</th><th title="RS non posées au 1er janvier du premier mois planifié">Report RS</th><th>Report RPT</th><th>Report RMT</th><th title="Correspondant RH ou sécurité : 2 ; maître de mémoire : 2">RPT forfaitaires en plus / an</th></tr></thead><tbody>' +
+      sortedAgents().filter(function (a) { return !a.renfort; }).map(function (a) {
+        const v = la[a.id] || {}, inp = function (k) { return '<td><input type="number" min="0" step="any" data-lv="' + k + '" value="' + (+v[k] || 0) + '" style="width:70px"></td>'; };
+        return '<tr data-agent="' + esc(a.id) + '"><td>' + esc(a.id) + '</td>' + inp('rs') + inp('rpt') + inp('rmt') + inp('extra') + '</tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<p class="muted">Soldes affichés dans Statistiques et dans le Planning individuel (prévision au 31 décembre). Congés : droits remis à neuf chaque année ; une demande CF compte 1 par jour de vacation (J1, J2, J3), un congé cycle 1 par cycle. Récups (note DSNA 25-024) : chaque J0 du planning généré donne 1 récup, créditée le lendemain ; sur l\'année, 2/3 en RPT (arrondi au-dessus), le reste en RS. Une récup est valable jusqu\'au 31 décembre de l\'année suivante : celles de l\'année d\'avant sont posées en premier. Les reports s\'appliquent à la première année du planning. Après un nouvel agent, enregistrez les paramètres pour faire apparaître sa ligne.</p></div>';
     const frDate = function (k) { return k.slice(8, 10) + '/' + k.slice(5, 7) + '/' + k.slice(0, 4); };
     const per = (c.cycle.optionPeriods || []).map(function (p) { return frDate(p.from) + ' ' + frDate(p.to); }).join('\n');
     h += '<div class="card"><h2 style="margin-top:0">Cycle</h2><div class="row">' +
@@ -1433,6 +1488,15 @@
       const quotaTypes = $$('[data-qt]').filter(function (i) { return i.checked; }).map(function (i) { return i.dataset.qt; });
       Object.assign(c, { quotas: qb.quotas, bc: qb.bc, quotaTypes: quotaTypes, agents: agents, tables: tables, tablesCreuse: tablesCreuse, holidays: hol, cardinal: +$('#p-card').value || 0, minStaff: +$('#p-min').value || 1, nightCount: +$('#p-nights').value || 0, j0Range: $('#p-j0').value.trim(), j0RangeSunday: $('#p-j0sun').value.trim(), j2EarlyMax: j2e, absenceCredit: Math.min(1, Math.max(0, parseFloat($('#p-abscredit').value) || 0)), maxNightsMonth: Math.max(1, +$('#p-maxnights').value || 3), maxN1Month: Math.max(1, +$('#p-maxn1').value || 2), maxMealMonth: Math.max(1, +$('#p-maxmeal').value || 1), nightShare: Math.min(1, Math.max(0.3, parseFloat($('#p-share').value) || 0.5)), weights: weights });
       c.cycle = { anchor: anchor, normal: normal, optionPeriods: periods };
+      const lvNum = function (sel, def) { const v = parseFloat($(sel).value); return isFinite(v) && v >= 0 ? v : def; };
+      c.leave = { cf: lvNum('#p-lv-cf', P.DEFAULT_LEAVE.cf), cycles: lvNum('#p-lv-cyc', P.DEFAULT_LEAVE.cycles), rptYear: lvNum('#p-lv-rpt', P.DEFAULT_LEAVE.rptYear) };
+      const la = {};
+      $$('#lv-table tbody tr').forEach(function (tr) {
+        if (!seen.has(tr.dataset.agent)) return; // agent supprimé ou renommé
+        const v = {}; $$('[data-lv]', tr).forEach(function (i) { v[i.dataset.lv] = Math.max(0, parseFloat(i.value) || 0); });
+        la[tr.dataset.agent] = v;
+      });
+      c.leaveAgents = la;
       state.initial = initial;
       const renamed = old.filter(function (id) { return !seen.has(id); });
       if (JSON.stringify([state.cfg, state.initial]) !== sig0) {

@@ -709,6 +709,36 @@ const c = P.computeCounters(all, cfg, {});
   assert(spread <= 1, 'J0 mal répartis en fin d\'année : ' + v.join(' ')); assert(worst <= 2, 'écart de J0 en cours d\'année : ' + worst);
   console.log('J0 à tour de rôle : OK — ' + v.reduce((s, x) => s + x, 0) + ' J0 : ' + v.join(' ') + ' (écart fin d\'année ' + spread + ', au pire ' + worst + ' en cours d\'année)');
 }
+// ---- soldes de congés et de récups (Damien, 24/12/2026) : CF 19, 3 cycles, récups des J0 (2/3 RPT), reports, validité N+1
+{
+  // cycle du test : J1 le 01/01/2027, J1 J2 J3 OFF OFF OFF
+  const cl = { ...cfg, agents: cfg.agents.concat([{ id: 'R1', renfort: true }]), leave: { cf: 19, cycles: 3, rptYear: 1 },
+    leaveAgents: { A1: { rs: 1, rpt: 2, rmt: 0, extra: 2 } } };
+  const rq = [
+    { agent: 'A1', from: '2027-01-01', to: '2027-01-06', type: 'CF' },           // 3 jours de vacation (J1, J2, J3)
+    { agent: 'A1', from: '2027-01-02', to: '2027-01-02', type: 'CF' },           // jour déjà compté
+    { agent: 'A2', from: '2027-01-08', to: '2027-01-08', type: 'CYC' },          // 1 cycle
+    { agent: 'A3', from: '2027-01-07', to: '2027-01-13', type: 'CYC' },          // 2 cycles
+    { agent: 'A1', from: '2027-01-19', to: '2027-01-21', type: 'RPT' },          // 3 RPT
+    { agent: 'A2', from: '2027-01-25', to: '2027-01-26', type: 'RMT' },          // 2 RMT sans droit
+    { agent: 'R1', from: '2027-01-25', to: '2027-01-26', type: 'CF' }
+  ];
+  const j0 = (date, id) => ({ date, role: 'J0', assign: { [id]: { slot: 'J0', kind: 'J0', rank: 1, range: '10:00-18:30' } } });
+  const days = ['2027-02-10', '2027-03-10', '2027-04-10', '2027-05-10', '2027-12-31'].map(d => j0(d, 'A1'));
+  const y1 = P.leaveBalance(cl, rq, days, 2027, 2027), a1 = y1.A1;
+  assert.deepStrictEqual(a1.CF, { droit: 19, pose: 3, reste: 16 }, 'CF : 1 par jour de vacation, sans doublon');
+  assert.deepStrictEqual(y1.A2.CYC, { droit: 3, pose: 1, reste: 2 }); assert.strictEqual(y1.A3.CYC.pose, 2, 'congé cycle sur deux cycles');
+  assert.strictEqual(a1.j0, 4, 'le J0 du 31/12 est crédité l\'année suivante');
+  assert.deepStrictEqual(a1.RPT, { report: 2, acquis: 6, pose: 3, reste: 5, expire: 0 }, 'RPT : 3 des J0 (2/3 arrondi au-dessus) + 1 + 2 forfaitaires, report posé en premier');
+  assert.deepStrictEqual(a1.RS, { report: 1, acquis: 1, pose: 0, reste: 2, expire: 1 }, 'RS : le tiers restant des J0');
+  assert.deepStrictEqual(y1.A2.RMT, { report: 0, acquis: 0, pose: 2, reste: -2, expire: 0 }, 'RMT posées sans droit : solde négatif');
+  assert(!y1.R1, 'renforts hors soldes');
+  const y2 = P.leaveBalance(cl, rq, days, 2028, 2027).A1;
+  assert.deepStrictEqual(y2.CF, { droit: 19, pose: 0, reste: 19 }, 'congés remis à neuf chaque année');
+  assert.deepStrictEqual(y2.RPT, { report: 5, acquis: 4, pose: 0, reste: 9, expire: 5 }, 'reste de 2027 valable en 2028, à poser avant le 31/12');
+  assert.deepStrictEqual(y2.RS, { report: 1, acquis: 0, pose: 0, reste: 1, expire: 1 }, 'report de départ perdu fin 2027');
+  console.log('congés et récups : OK (CF ' + a1.CF.reste + '/19, RPT ' + a1.RPT.reste + ', RS ' + a1.RS.reste + ', validité jusqu\'à N+1)');
+}
 console.table(Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { h: +v.hours.toFixed(1), nuits: v.nights, N1: v.n1, repas: v.meal, soir: v.evenings, nWE: v.nightWE, tard: v.late, tot: v.early, j0: v.j0, jours: v.days }])));
 console.log('nuits:', nights, '| jours sans CDT:', noCdt, '| J0 hors N1:', j0n);
 console.log('agents de nuit avec J2 tôt la veille:', withEarly + '/' + nightAg, '(' + Math.round(100 * withEarly / nightAg) + ' %) | équipe de nuit conforme au plan:', planOk + '/' + planned);

@@ -196,3 +196,7 @@ table.grid td .sym .ico + .ico { margin-left: 3px; }
 #ag-table button.ag-mv { background: none; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); cursor: pointer; font-size: 10px; padding: 1px 4px; margin-left: 2px; }
 #ag-table button.ag-mv:hover { border-color: var(--accent); color: var(--accent); }
 #ag-table tr.ag-drag { opacity: .45; outline: 2px dashed var(--accent); }
+/* soldes de congés et de récups (fiche agent) */
+.leave-line { margin: 4px 0 10px; font-size: 14px; }
+.leave-line .bad { color: var(--bad); font-weight: 700; }
+table.stats td.bad b { color: var(--bad); }

@@ -26,6 +26,12 @@ Application web statique (HTML/JS, sans serveur) pour générer le planning mens
 - **Congé fractionné (CF)** : sur les jours saisis (c'est l'ancien « Congé » ; les demandes existantes sont converties automatiquement).
 - **Congé cycle (Cyc)** : une seule date du cycle suffit, le congé couvre les 6 jours du cycle (du J1 au 6e jour). Il n'est affiché « Cyc » que sur les jours officiellement travaillés (J1, J2, J3) ; le 6e jour, l'agent n'est pas disponible pour le J0. Seuls les 3 jours travaillés comptent comme jours d'absence pour l'équité.
 - **Récups RS, RMT, RPT** : utilisables comme absences ; leurs règles propres seront ajoutées plus tard. « Récup (non précisée) » reste disponible pour les anciennes demandes.
+- **Soldes de congés et de récups** (Statistiques, Planning individuel) : pour chaque agent et chaque année, le reste à poser, en prévision au 31 décembre (toutes les demandes déjà saisies, même futures, et les J0 de tous les mois générés).
+  - **Congés** : 19 CF (1 par jour de vacation J1, J2 ou J3 posé) et 3 congés cycle (1 par cycle), remis à neuf chaque 1er janvier.
+  - **Récups** (note DSNA 25-024) : chaque J0 tenu donne 1 récup, créditée le lendemain ; sur l'année, 2/3 en RPT (arrondi au-dessus) et le reste en RS. S'y ajoutent 1 RPT au 1er janvier pour tous, les RPT forfaitaires propres à l'agent (correspondant RH ou sécurité, maître de mémoire) et les reports de départ. Une récup est valable jusqu'au 31 décembre de l'année suivante : celles de l'année d'avant sont posées en premier, et le tableau signale en orange celles à poser avant la fin de l'année.
+  - **Réglages** : Paramètres › Congés et récups (droits annuels, RPT de début d'année, reports et forfaits par agent).
+  - **Alerte** : un congé ou une récup posé au-delà du solde s'affiche en rouge dans Statistiques et est signalé dans la colonne Contrôle des Demandes et à la saisie ; la demande reste possible. Sur un TDS publié, une confirmation est demandée.
+  - Le forfait SPS (18 récups) n'est pas compté : LFBO est en liste 4.
 - **Formation** : saisir le code de la formation en valeur (ex. `GB`) ; c'est ce code qui s'affiche dans le planning (« Formation GB » au survol, dans le planning individuel et le calendrier).
 - Le mail de dépôt regroupe congés, récupérations et formations, et précise le type (CF, congé cycle, RS…, code de formation) ; un congé cycle y apparaît sur ses 6 jours.
 

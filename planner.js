@@ -1142,6 +1142,82 @@
     return delta;
   }
 
+  /* ---------- Soldes de congés et de récups (Damien, 24/12/2026) ----------
+   * Congés annuels, remis à neuf chaque année : cfg.leave.cf congés fractionnés (19 jours de vacation) et
+   * cfg.leave.cycles congés cycle (3 cycles de 6 jours). Récups (note DSNA 25-024) :
+   *  - chaque J0 tenu donne 1 récup, créditée le lendemain du J0 (fin du cycle) ; sur l'année civile, 2/3 en RPT
+   *    (arrondi au-dessus) et le reste en RS ;
+   *  - cfg.leave.rptYear RPT au 1er janvier pour chacun (1), plus cfg.leaveAgents[id].extra RPT forfaitaires par an
+   *    (correspondant RH ou sécurité, maître de mémoire) ;
+   *  - report de départ (cfg.leaveAgents[id].rs / rpt / rmt), valable jusqu'à la fin de la première année ;
+   *  - une récup gagnée l'année N est valable jusqu'au 31/12 de N+1 : les récups posées l'année N prennent d'abord
+   *    celles de N-1 (qui expirent), puis celles de N.
+   * Une absence posée compte 1 par jour de vacation (J1, J2, J3) ; un congé cycle compte 1 par cycle couvert.
+   * Les J0 sont ceux du planning généré (days, y compris les mois futurs déjà générés) : solde prévisionnel au 31/12.
+   * Renvoie, pour l'année year et chaque agent hors renforts :
+   *   CF / CYC : { droit, pose, reste } ; RS / RPT / RMT : { report, acquis, pose, reste, expire } ; j0 (J0 crédités dans l'année).
+   * report = récups de l'année d'avant encore valables, expire = part du reste à poser avant le 31/12 de l'année. */
+  const DEFAULT_LEAVE = { cf: 19, cycles: 3, rptYear: 1 };
+  const RECUP_TYPES = ['RS', 'RPT', 'RMT'];
+  function leaveBalance(cfg, requests, days, year, firstYear) {
+    const L = Object.assign({}, DEFAULT_LEAVE, cfg.leave || {}), LA = cfg.leaveAgents || {};
+    year = +year; firstYear = +firstYear || year;
+    const end = year + '-12-31', start0 = firstYear + '-01-01';
+    const ids = cfg.agents.filter(function (a) { return !a.renfort; }).map(function (a) { return a.id; });
+    const roles = buildRoles(cfg.cycle, start0 < cfg.cycle.anchor ? cfg.cycle.anchor : start0, end);
+    const work = function (k) { return roles[k] === 'J1' || roles[k] === 'J2' || roles[k] === 'J3'; };
+    // jours posés : clé agent|type|année -> nombre (un jour compté une seule fois par agent et par type)
+    const seen = new Set(), used = {};
+    const add = function (id, type, y) { const key = id + '|' + type + '|' + y; used[key] = (used[key] || 0) + 1; };
+    (requests || []).forEach(function (r) {
+      const sp = requestSpan(cfg, r); if (!sp) return;
+      const id = String(r.agent || '').trim().toUpperCase(), type = sp.type;
+      if (ids.indexOf(id) < 0 || (type !== 'CF' && type !== 'CYC' && RECUP_TYPES.indexOf(type) < 0)) return;
+      for (let k = sp.from, g = 0; k <= sp.to && k <= end && g < 800; k = addDays(k, 1), g++) {
+        if (k < start0 || !work(k)) continue;
+        // congé cycle : compté une fois, sur le J1 du cycle
+        if (type === 'CYC' && roles[k] !== 'J1') continue;
+        const key = id + '|' + type + '|' + k; if (seen.has(key)) continue; seen.add(key);
+        add(id, type, +k.slice(0, 4));
+      }
+    });
+    const nUsed = function (id, type, y) { return used[id + '|' + type + '|' + y] || 0; };
+    // J0 crédités par année (lendemain du J0)
+    const j0 = {};
+    (days || []).forEach(function (d) {
+      if (d.role !== 'J0') return;
+      Object.keys(d.assign || {}).forEach(function (id) {
+        const cy = +addDays(d.date, 1).slice(0, 4); if (cy < firstYear || cy > year) return;
+        j0[id + '|' + cy] = (j0[id + '|' + cy] || 0) + 1;
+      });
+    });
+    const out = {};
+    ids.forEach(function (id) {
+      const la = LA[id] || {}, o = { j0: j0[id + '|' + year] || 0 };
+      o.CF = { droit: +L.cf || 0, pose: nUsed(id, 'CF', year) }; o.CF.reste = o.CF.droit - o.CF.pose;
+      o.CYC = { droit: +L.cycles || 0, pose: nUsed(id, 'CYC', year) }; o.CYC.reste = o.CYC.droit - o.CYC.pose;
+      RECUP_TYPES.forEach(function (t) {
+        const gain = function (y) { // récups gagnées l'année y (y = firstYear - 1 : report de départ)
+          if (y < firstYear) return +la[t.toLowerCase()] || 0;
+          const n = j0[id + '|' + y] || 0, rpt = Math.ceil(2 * n / 3);
+          if (t === 'RPT') return rpt + (+L.rptYear || 0) + (+la.extra || 0);
+          if (t === 'RS') return n - rpt;
+          return 0;
+        };
+        let prev = gain(firstYear - 1), res = null; // prev = reste de l'année d'avant, encore valable cette année
+        for (let y = firstYear; y <= year; y++) {
+          const g = gain(y), u = nUsed(id, t, y), fromPrev = Math.min(prev, u);
+          const left = g - (u - fromPrev); // reste de l'année y (négatif = posé au-delà du solde)
+          if (y === year) res = { report: prev, acquis: g, pose: u, reste: prev - fromPrev + left, expire: prev - fromPrev };
+          prev = Math.max(0, left);
+        }
+        o[t] = res;
+      });
+      out[id] = o;
+    });
+    return out;
+  }
+
   /* ---------- Mail de dépôt des demandes d'absence ---------- */
   const MAIL_TITLES = { C: 'Congés', REC: 'Récupérations', FORM: 'Formations', ABS: 'Autres absences' };
   const MAIL_GROUP = { CF: 'C', CYC: 'C', RS: 'REC', RMT: 'REC', RPT: 'REC', REC: 'REC', FORM: 'FORM', ABS: 'ABS' };
@@ -1210,6 +1286,7 @@
     DEFAULT_OPTION_PERIODS: DEFAULT_OPTION_PERIODS, DEFAULT_QUOTAS: DEFAULT_QUOTAS, DEFAULT_BC: DEFAULT_BC, DEFAULT_QUOTA_TYPES: DEFAULT_QUOTA_TYPES,
     quotaFor: quotaFor, bcFor: bcFor, quotaCheck: quotaCheck, quotaCycle: quotaCycle, quotaRange: quotaRange, cardinalOf: cardinalOf,
     ABSENCE_TYPES: ABSENCE_TYPES, absenceLabel: absenceLabel, cycleSpan: cycleSpan, requestSpan: requestSpan,
+    leaveBalance: leaveBalance, DEFAULT_LEAVE: DEFAULT_LEAVE, RECUP_TYPES: RECUP_TYPES,
     swapAgents: swapAgents, j0Holder: j0Holder, j0Check: j0Check, changeJ0: changeJ0, updateDays: updateDays, previewMonth: previewMonth, caps: caps, nightShareCap: nightShareCap, staffingCheck: staffingCheck, swapImpact: swapImpact, checkCdt: checkCdt, effDays: effDays, eqDays: eqDays, teamRef: teamRef, devFrom: devFrom, hungarian: hungarian, ZERO: ZERO
   };
 });
