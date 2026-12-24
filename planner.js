@@ -1147,8 +1147,12 @@
   }
 
   /* ---------- Soldes de congés et de récups (Damien, 24/12/2026) ----------
-   * Congés annuels, remis à neuf chaque année : cfg.leave.cf congés fractionnés (19 jours de vacation) et
-   * cfg.leave.cycles congés cycle (3 cycles de 6 jours). Récups (note DSNA 25-024) :
+   * Congés annuels : cfg.leave.cf congés fractionnés (19 jours de vacation) et cfg.leave.cycles congés cycle (3 cycles
+   * de 6 jours) par an. Le reste d'une année est reporté sur la suivante, à poser avant la date limite de l'année
+   * (cfg.leave.reportUntil[année] = dernier dimanche des vacances scolaires d'hiver de la dernière zone ; Damien,
+   * 24/12/2026) : les congés posés jusqu'à cette date prennent d'abord le report, le report non posé est perdu.
+   * Report de départ (première année) : cfg.leaveAgents[id].cf / cyc. Congés exceptionnels : droits saisis par année
+   * (cfg.leaveAgents[id].exc[année]), sans report. Récups (note DSNA 25-024) :
    *  - chaque J0 tenu donne 1 récup, créditée le lendemain du J0 (fin du cycle) ; sur l'année civile, 2/3 en RPT
    *    (arrondi au-dessus) et le reste en RS ;
    *  - cfg.leave.rptYear RPT au 1er janvier pour chacun (1), plus cfg.leaveAgents[id].extra RPT forfaitaires par an
@@ -1159,9 +1163,13 @@
    * Une absence posée compte 1 par jour de vacation (J1, J2, J3) ; un congé cycle compte 1 par cycle couvert.
    * Les J0 sont ceux du planning généré (days, y compris les mois futurs déjà générés) : solde prévisionnel au 31/12.
    * Renvoie, pour l'année year et chaque agent hors renforts :
-   *   CF / CYC : { droit, pose, reste } ; RS / RPT / RMT : { report, acquis, pose, reste, expire } ; j0 (J0 crédités dans l'année).
-   * report = récups de l'année d'avant encore valables, expire = part du reste à poser avant le 31/12 de l'année. */
-  const DEFAULT_LEAVE = { cf: 19, cycles: 3, rptYear: 1 };
+   *   CF / CYC : { droit, report, pose, reste, expire, limite } ; EXC : { droit, pose, reste } ;
+   *   RS / RPT / RMT : { report, acquis, pose, reste, expire } ; j0 (J0 crédités dans l'année).
+   * report = reste de l'année d'avant encore valable ; expire = part du reste à poser avant la date limite (congés :
+   * limite, récups : 31/12), sinon perdue. */
+  // Dates limites des reports de congés : 2027, fin des vacances d'hiver en zone B (reprise le lundi 8 mars) ;
+  // 2028, en zone A (reprise le lundi 6 mars). Les années suivantes se saisissent dans Paramètres.
+  const DEFAULT_LEAVE = { cf: 19, cycles: 3, rptYear: 1, reportUntil: { 2027: '2027-03-07', 2028: '2028-03-05' } };
   const RECUP_TYPES = ['RS', 'RPT', 'RMT'];
   function leaveBalance(cfg, requests, days, year, firstYear) {
     const L = Object.assign({}, DEFAULT_LEAVE, cfg.leave || {}), LA = cfg.leaveAgents || {};
@@ -1171,18 +1179,20 @@
     const roles = buildRoles(cfg.cycle, start0 < cfg.cycle.anchor ? cfg.cycle.anchor : start0, end);
     const work = function (k) { return roles[k] === 'J1' || roles[k] === 'J2' || roles[k] === 'J3'; };
     // jours posés : clé agent|type|année -> nombre (un jour compté une seule fois par agent et par type)
-    const seen = new Set(), used = {};
+    const seen = new Set(), used = {}, RU = L.reportUntil || {};
+    const limit = function (y) { return normalizeDate(RU[y]) || null; }; // date limite des reports de l'année y
     const add = function (id, type, y) { const key = id + '|' + type + '|' + y; used[key] = (used[key] || 0) + 1; };
     (requests || []).forEach(function (r) {
       const sp = requestSpan(cfg, r); if (!sp) return;
       const id = String(r.agent || '').trim().toUpperCase(), type = sp.type;
-      if (ids.indexOf(id) < 0 || (type !== 'CF' && type !== 'CYC' && RECUP_TYPES.indexOf(type) < 0)) return;
+      if (ids.indexOf(id) < 0 || (type !== 'CF' && type !== 'CYC' && type !== 'EXC' && RECUP_TYPES.indexOf(type) < 0)) return;
       for (let k = sp.from, g = 0; k <= sp.to && k <= end && g < 800; k = addDays(k, 1), g++) {
         if (k < start0 || !work(k)) continue;
         // congé cycle : compté une fois, sur le J1 du cycle
         if (type === 'CYC' && roles[k] !== 'J1') continue;
         const key = id + '|' + type + '|' + k; if (seen.has(key)) continue; seen.add(key);
         add(id, type, +k.slice(0, 4));
+        if (limit(+k.slice(0, 4)) && k <= limit(+k.slice(0, 4))) add(id, type + '<', +k.slice(0, 4)); // posé avant la date limite des reports
       }
     });
     const nUsed = function (id, type, y) { return used[id + '|' + type + '|' + y] || 0; };
@@ -1198,8 +1208,20 @@
     const out = {};
     ids.forEach(function (id) {
       const la = LA[id] || {}, o = { j0: j0[id + '|' + year] || 0 };
-      o.CF = { droit: +L.cf || 0, pose: nUsed(id, 'CF', year) }; o.CF.reste = o.CF.droit - o.CF.pose;
-      o.CYC = { droit: +L.cycles || 0, pose: nUsed(id, 'CYC', year) }; o.CYC.reste = o.CYC.droit - o.CYC.pose;
+      [['CF', +L.cf || 0, 'cf'], ['CYC', +L.cycles || 0, 'cyc']].forEach(function (x) {
+        const t = x[0], droit = x[1];
+        let rep = +la[x[2]] || 0, res = null; // report de l'année d'avant
+        for (let y = firstYear; y <= year; y++) {
+          const u = nUsed(id, t, y), early = limit(y) ? nUsed(id, t + '<', y) : u; // sans date limite : report valable toute l'année
+          const fromRep = Math.min(rep, early), left = droit - (u - fromRep); // reste des droits de l'année (négatif = dépassement)
+          // dépassement des droits de l'année : le report non posé avant la date limite ne le couvre pas
+          if (y === year) res = { droit: droit, report: rep, pose: u, reste: left < 0 ? left : rep - fromRep + left, expire: rep - fromRep, limite: limit(y) };
+          rep = Math.max(0, left); // reporté sur l'année suivante
+        }
+        o[t] = res;
+      });
+      const ex = la.exc || {};
+      o.EXC = { droit: +ex[year] || 0, pose: nUsed(id, 'EXC', year) }; o.EXC.reste = o.EXC.droit - o.EXC.pose;
       RECUP_TYPES.forEach(function (t) {
         const gain = function (y) { // récups gagnées l'année y (y = firstYear - 1 : report de départ)
           if (y < firstYear) return +la[t.toLowerCase()] || 0;

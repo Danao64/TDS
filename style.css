@@ -200,3 +200,6 @@ table.grid td .sym .ico + .ico { margin-left: 3px; }
 .leave-line { margin: 4px 0 10px; font-size: 14px; }
 .leave-line .bad { color: var(--bad); font-weight: 700; }
 table.stats td.bad b { color: var(--bad); }
+/* Séparation équipe / renforts (renforts tout en bas) */
+table.grid tr.sep-ren td { min-width: 0; padding: 2px 5px; border-top: 2px solid var(--ink); background: var(--bg); color: var(--muted); font-size: 10px; text-align: left; text-transform: uppercase; letter-spacing: .05em; }
+#ag-table tr.ren-first td { border-top: 2px solid var(--ink); }

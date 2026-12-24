@@ -107,7 +107,13 @@
   // Ordre d'affichage : chefs de tour d'abord, puis les autres ; dans chaque groupe, ordre d'inscription.
   function agentReg(a) { return a.reg !== undefined ? a.reg : state.cfg.agents.indexOf(a); }
   function sortedAgents() {
-    return state.cfg.agents.slice().sort(function (x, y) { return (!!y.cdt - !!x.cdt) || (agentReg(x) - agentReg(y)); });
+    // équipe d'abord (CDT en tête), renforts tout en bas (Damien, 24/12/2026)
+    return state.cfg.agents.slice().sort(function (x, y) { return (!!x.renfort - !!y.renfort) || (!!y.cdt - !!x.cdt) || (agentReg(x) - agentReg(y)); });
+  }
+  // Ligne de séparation entre l'équipe et les renforts dans une grille (cols = nombre de colonnes après l'agent)
+  function renSepRow(list, a, cols) {
+    const i = list.indexOf(a);
+    return a.renfort && (i === 0 || !list[i - 1].renfort) ? '<tr class="sep-ren"><td class="sticky">Renforts</td><td colspan="' + cols + '"></td></tr>' : '';
   }
   function nextReg() {
     let m = -1;
@@ -135,7 +141,8 @@
   // Soldes de congés et de récups de l'année (prévision au 31/12, J0 de tous les mois générés)
   function allDays() { return sortedMonths().reduce(function (acc, m) { return acc.concat(state.months[m].days); }, []); }
   function leaveFor(year) { return P.leaveBalance(state.cfg, state.requests, allDays(), year, FIRST_DAY.slice(0, 4)); }
-  const LEAVE_LABEL = { CF: 'CF', CYC: 'congé cycle', RS: 'RS', RPT: 'RPT', RMT: 'RMT' };
+  const LEAVE_LABEL = { CF: 'CF', CYC: 'congé cycle', EXC: 'congé exceptionnel', RS: 'RS', RPT: 'RPT', RMT: 'RMT' };
+  const frShort = function (k) { return k ? k.slice(8, 10) + '/' + k.slice(5, 7) : ''; };
   function statsFor(month) {
     const before = countersBefore(month);
     const after = P.computeCounters(state.months[month].days, state.cfg, before);
@@ -368,7 +375,9 @@
       h += '<th class="' + (d.frozen ? 'frozen' : '') + off(d) + '">' + (d.role !== 'OFF' ? '<input type="checkbox" data-freeze="' + d.date + '"' + (d.frozen ? ' checked' : '') + ' title="Figer ' + d.date + '">' : '') + '</th>';
     });
     h += '</tr></thead><tbody>';
-    visibleAgents(mm).forEach(function (a) {
+    const vis = visibleAgents(mm);
+    vis.forEach(function (a) {
+      h += renSepRow(vis, a, mm.days.length);
       h += '<tr><td class="sticky"><a href="#" class="ag-link" data-act="open-agent" data-id="' + esc(a.id) + '" title="Voir le planning individuel de ' + esc(a.id) + '">' + esc(a.id) + '</a>' + (a.cdt ? ' <small class="muted">CDT</small>' : '') + (a.renfort ? ' <small class="muted">renf.</small>' : '') + '</td>';
       mm.days.forEach(function (d) {
         const as = d.assign[a.id];
@@ -413,6 +422,7 @@
     });
     h += '</tr></thead><tbody>';
     agents.forEach(function (a) {
+      h += renSepRow(agents, a, days.length);
       h += '<tr><td class="sticky">' + esc(a.id) + (a.cdt ? ' <small class="muted">CDT</small>' : '') + (a.renfort ? ' <small class="muted">renf.</small>' : '') + '</td>';
       days.forEach(function (d) {
         if (d.role === 'OFF') { h += '<td class="off offday"></td>'; return; }
@@ -991,24 +1001,25 @@
     const lb = leaveFor(year);
     const cell = function (o, conge) {
       const cls = o.reste < 0 ? ' class="bad"' : '';
-      const sub = conge ? 'posés ' + num(o.pose) + ' / ' + num(o.droit)
+      const sub = conge ? (o.report ? 'report ' + num(o.report) + ' · ' : '') + 'posés ' + num(o.pose) + ' / ' + num(o.droit) +
+          (o.expire > 0 ? '<br><span class="warn">dont ' + num(o.expire) + ' avant le ' + (o.limite ? frShort(o.limite) : '31/12') + '</span>' : '')
         : (o.report ? 'report ' + num(o.report) + ' · ' : '') + 'acquis ' + num(o.acquis) + ' · posées ' + num(o.pose) + (o.expire > 0 ? '<br><span class="warn">dont ' + num(o.expire) + ' avant le 31/12</span>' : '');
       return '<td' + cls + '><b>' + num(o.reste) + '</b><small>' + sub + '</small></td>';
     };
     let h = '<div class="card" style="overflow:auto"><h2 style="margin-top:0">Congés et récups ' + year + ' <small class="muted">(reste à poser, prévision au 31/12)</small></h2>' +
-      '<table class="stats" style="width:100%"><thead><tr><th>Agent</th><th>CF</th><th>Congés cycle</th><th>RS</th><th>RPT</th><th>RMT</th><th title="J0 crédités dans l\'année (mois générés)">J0 → récups</th></tr></thead><tbody>';
+      '<table class="stats" style="width:100%"><thead><tr><th>Agent</th><th>CF</th><th>Congés cycle</th><th>Congés exc.</th><th>RS</th><th>RPT</th><th>RMT</th><th title="J0 crédités dans l\'année (mois générés)">J0 → récups</th></tr></thead><tbody>';
     sortedAgents().forEach(function (a) {
       const o = lb[a.id]; if (!o) return;
       const rpt = Math.ceil(2 * o.j0 / 3);
-      h += '<tr><td>' + esc(a.id) + '</td>' + cell(o.CF, true) + cell(o.CYC, true) + cell(o.RS) + cell(o.RPT) + cell(o.RMT) +
+      h += '<tr><td>' + esc(a.id) + '</td>' + cell(o.CF, true) + cell(o.CYC, true) + cell(o.EXC, true) + cell(o.RS) + cell(o.RPT) + cell(o.RMT) +
         '<td>' + o.j0 + '<small>' + rpt + ' RPT, ' + (o.j0 - rpt) + ' RS</small></td></tr>';
     });
-    return h + '</tbody></table><p class="muted">Reste = droits − demandes déjà saisies pour l\'année (même futures). En rouge : plus de jours posés que de droits. « Dont … avant le 31/12 » : récups de l\'année d\'avant, perdues si elles ne sont pas posées avant la fin de l\'année. Droits, reports et forfaits : Paramètres › Congés et récups.</p></div>';
+    return h + '</tbody></table><p class="muted">Reste = droits − demandes déjà saisies pour l\'année (même futures). En rouge : plus de jours posés que de droits. « Dont … avant le … » : reste de l\'année d\'avant, perdu s\'il n\'est pas posé à temps (congés : dernier dimanche des vacances d\'hiver de la dernière zone ; récups : 31/12). Droits, reports et forfaits : Paramètres › Congés et récups.</p></div>';
   }
   function leaveLine(id, year) {
     const o = leaveFor(year)[id]; if (!o) return '';
-    const part = function (t) { const x = o[t]; return '<span' + (x.reste < 0 ? ' class="bad"' : '') + '>' + LEAVE_LABEL[t] + ' ' + num(x.reste) + (t === 'CF' || t === 'CYC' ? ' / ' + num(x.droit) : '') + '</span>'; };
-    return '<p class="leave-line"><b>Reste à poser en ' + year + '</b> (prévision) : ' + ['CF', 'CYC', 'RS', 'RPT', 'RMT'].map(part).join(' · ') + '</p>';
+    const part = function (t) { const x = o[t]; return '<span' + (x.reste < 0 ? ' class="bad"' : '') + '>' + LEAVE_LABEL[t] + ' ' + num(x.reste) + (t === 'CF' || t === 'CYC' || t === 'EXC' ? ' / ' + num(x.droit + (x.report || 0)) : '') + (x.expire > 0 ? ' <small class="warn">(' + num(x.expire) + ' avant le ' + (x.limite ? frShort(x.limite) : '31/12') + ')</small>' : '') + '</span>'; };
+    return '<p class="leave-line"><b>Reste à poser en ' + year + '</b> (prévision) : ' + ['CF', 'CYC', 'EXC', 'RS', 'RPT', 'RMT'].map(part).join(' · ') + '</p>';
   }
   // Tableau des statistiques cumulées jusqu'à la fin du mois (onglet Statistiques et impression du planning)
   function statsTableHtml(month) {
@@ -1020,9 +1031,9 @@
     const labels = COUNTER_FIELDS.concat([['days', 'Jours travaillés'], ['weDays', 'Jours WE/férié']]);
     let h = '<table class="stats" style="width:100%"><thead><tr><th>Agent</th>' + labels.map(function (l) { return '<th>' + l[1] + '</th>'; }).join('') + '<th>Souhaits OK / KO</th><th>Jours d\'absence</th></tr></thead><tbody>';
     sortedAgents().forEach(function (a) {
+      if (a.renfort) return; // renforts hors statistiques (Damien, 24/12/2026)
       const c = st.after[a.id], b = st.before[a.id];
-      if (a.renfort && !c.days) return;
-      h += '<tr><td>' + esc(a.id) + (a.renfort ? ' <small>renfort</small>' : '') + '</td>';
+      h += '<tr><td>' + esc(a.id) + '</td>';
       keys.forEach(function (k) {
         let cls = '', dv = '';
         const monthV = c[k] - b[k];
@@ -1320,25 +1331,38 @@
   /* =====================================================================
    *  PARAMÈTRES
    * ===================================================================== */
+  let excDraft = {}, excYear = null; // congés exceptionnels par année, en cours de saisie dans Paramètres
+  function excKeep() { // garde les valeurs affichées de l'année choisie dans le brouillon
+    $$('#lv-table tbody tr').forEach(function (tr) { const i = $('[data-exc]', tr); if (!i) return; (excDraft[tr.dataset.agent] = excDraft[tr.dataset.agent] || {})[excYear] = Math.max(0, parseFloat(i.value) || 0); });
+  }
   function renderParams() {
     const c = state.cfg, w = Object.assign({}, P.DEFAULT_WEIGHTS, c.weights);
     let h = '<div class="card"><h2 style="margin-top:0">Équipe et compteurs initiaux</h2>' +
       '<p class="muted">Compteurs de départ (cumul avant le premier mois généré, par exemple le report de l\'année précédente). Laisser à 0 pour une équipe qui démarre à zéro.</p>' +
       '<div style="overflow:auto"><table class="list" id="ag-table"><thead><tr><th title="Ordre d\'affichage dans les plannings et les statistiques">Ordre</th><th>Agent</th><th>Renfort</th><th>CDT</th>' + COUNTER_FIELDS.map(function (f) { return '<th>' + f[1] + '</th>'; }).join('') + '<th></th></tr></thead><tbody>';
-    sortedAgents().forEach(function (a) { h += agentRow(a); });
+    sortedAgents().forEach(function (a, i, l) { h += agentRow(a, a.renfort && (i === 0 || !l[i - 1].renfort)); });
     h += '</tbody></table></div><button class="btn sec" data-act="ag-add">+ Agent</button>' +
-      '<p class="muted"><b>Ordre</b> : glisser une ligne par la poignée ⠿, ou utiliser ▲ ▼ ; l\'ordre est enregistré aussitôt et repris dans les plannings et les statistiques. Les CDT restent en tête de liste. <b>CDT</b> (chef de tour) : seul un CDT peut tenir J1-1, J2-1 et J3-1 ; s\'il n\'y en a aucun de disponible ce jour-là, une alerte est affichée. <b>Renfort</b> : jamais planifié, sauf les jours saisis dans l\'onglet Demandes (type « Renfort disponible »).</p></div>';
-    const lv = Object.assign({}, P.DEFAULT_LEAVE, c.leave || {}), la = c.leaveAgents || {};
+      '<p class="muted"><b>Ordre</b> : glisser une ligne par la poignée ⠿, ou utiliser ▲ ▼ ; l\'ordre est enregistré aussitôt et repris dans les plannings et les statistiques. Les CDT restent en tête de liste et les renforts tout en bas, sous un trait. <b>CDT</b> (chef de tour) : seul un CDT peut tenir J1-1, J2-1 et J3-1 ; s\'il n\'y en a aucun de disponible ce jour-là, une alerte est affichée. <b>Renfort</b> : jamais planifié, sauf les jours saisis dans l\'onglet Demandes (type « Renfort disponible »).</p></div>';
+    const lv = Object.assign({}, P.DEFAULT_LEAVE, c.leave || {}), la = c.leaveAgents || {}, y0 = FIRST_DAY.slice(0, 4);
+    // congés exceptionnels : droits par année (brouillon gardé quand on change d'année avant d'enregistrer)
+    excDraft = {}; sortedAgents().forEach(function (a) { excDraft[a.id] = Object.assign({}, (la[a.id] || {}).exc || {}); });
+    const lastY = Math.max(+y0, +(sortedMonths().slice(-1)[0] || y0).slice(0, 4), +ui.month.slice(0, 4)) + 1;
+    if (!excYear || excYear < +y0 || excYear > lastY) excYear = Math.max(+y0, +ui.month.slice(0, 4));
+    const yOpts = []; for (let y = +y0; y <= lastY; y++) yOpts.push('<option' + (y === excYear ? ' selected' : '') + '>' + y + '</option>');
+    const ru = Object.keys(lv.reportUntil || {}).sort().map(function (y) { const k = P.normalizeDate(lv.reportUntil[y]); return k ? k.slice(8, 10) + '/' + k.slice(5, 7) + '/' + k.slice(0, 4) : ''; }).filter(Boolean).join('\n');
     h += '<div class="card"><h2 style="margin-top:0">Congés et récups</h2><div class="row">' +
       '<label>Congés fractionnés (CF) par an<input type="number" min="0" id="p-lv-cf" value="' + lv.cf + '" style="width:80px"></label>' +
       '<label>Congés cycle par an<input type="number" min="0" id="p-lv-cyc" value="' + lv.cycles + '" style="width:80px"></label>' +
-      '<label>RPT de début d\'année (tous)<input type="number" min="0" id="p-lv-rpt" value="' + lv.rptYear + '" style="width:80px"></label></div>' +
-      '<div style="overflow:auto"><table class="list" id="lv-table"><thead><tr><th>Agent</th><th title="RS non posées au 1er janvier du premier mois planifié">Report RS</th><th>Report RPT</th><th>Report RMT</th><th title="Correspondant RH ou sécurité : 2 ; maître de mémoire : 2">RPT forfaitaires en plus / an</th></tr></thead><tbody>' +
+      '<label>RPT de début d\'année (tous)<input type="number" min="0" id="p-lv-rpt" value="' + lv.rptYear + '" style="width:80px"></label>' +
+      '<label title="Dernier dimanche des vacances scolaires d\'hiver de la dernière zone : les CF et congés cycle reportés de l\'année d\'avant sont à poser au plus tard ce jour-là">Date limite des reports CF / cycle (une par année, JJ/MM/AAAA)<textarea id="p-lv-until" rows="3" style="width:160px">' + esc(ru) + '</textarea></label>' +
+      '<label>Congés exceptionnels de l\'année<select id="p-lv-year">' + yOpts.join('') + '</select></label></div>' +
+      '<div style="overflow:auto"><table class="list" id="lv-table"><thead><tr><th>Agent</th><th title="CF non posés au 1er janvier ' + y0 + ', à poser avant la date limite">Report CF</th><th title="Congés cycle non posés au 1er janvier ' + y0 + ', à poser avant la date limite">Report cycles</th><th title="RS non posées au 1er janvier ' + y0 + '">Report RS</th><th>Report RPT</th><th>Report RMT</th><th title="Correspondant RH ou sécurité : 2 ; maître de mémoire : 2">RPT forfaitaires en plus / an</th><th>Congés exceptionnels <span id="lv-exc-y">' + excYear + '</span></th></tr></thead><tbody>' +
       sortedAgents().filter(function (a) { return !a.renfort; }).map(function (a) {
         const v = la[a.id] || {}, inp = function (k) { return '<td><input type="number" min="0" step="any" data-lv="' + k + '" value="' + (+v[k] || 0) + '" style="width:70px"></td>'; };
-        return '<tr data-agent="' + esc(a.id) + '"><td>' + esc(a.id) + '</td>' + inp('rs') + inp('rpt') + inp('rmt') + inp('extra') + '</tr>';
+        return '<tr data-agent="' + esc(a.id) + '"><td>' + esc(a.id) + '</td>' + inp('cf') + inp('cyc') + inp('rs') + inp('rpt') + inp('rmt') + inp('extra') +
+          '<td><input type="number" min="0" step="any" data-exc value="' + (+excDraft[a.id][excYear] || 0) + '" style="width:70px"></td></tr>';
       }).join('') + '</tbody></table></div>' +
-      '<p class="muted">Soldes affichés dans Statistiques et dans le Planning individuel (prévision au 31 décembre). Congés : droits remis à neuf chaque année ; une demande CF compte 1 par jour de vacation (J1, J2, J3), un congé cycle 1 par cycle. Récups (note DSNA 25-024) : chaque J0 du planning généré donne 1 récup, créditée le lendemain ; sur l\'année, 2/3 en RPT (arrondi au-dessus), le reste en RS. Une récup est valable jusqu\'au 31 décembre de l\'année suivante : celles de l\'année d\'avant sont posées en premier. Les reports s\'appliquent à la première année du planning. Après un nouvel agent, enregistrez les paramètres pour faire apparaître sa ligne.</p></div>';
+      '<p class="muted">Soldes affichés dans Statistiques et dans le Planning individuel (prévision au 31 décembre). Congés : droits de l\'année ; une demande CF compte 1 par jour de vacation (J1, J2, J3), un congé cycle 1 par cycle. Le reste d\'une année est reporté sur la suivante et doit être posé avant la date limite (dernier dimanche des vacances d\'hiver de la dernière zone : 07/03/2027, 05/03/2028 ; ajoutez les années suivantes) ; les congés posés jusqu\'à cette date prennent d\'abord le report. Congés exceptionnels : droits à saisir pour chaque année (choisir l\'année au-dessus du tableau), sans report. Récups (note DSNA 25-024) : chaque J0 du planning généré donne 1 récup, créditée le lendemain ; sur l\'année, 2/3 en RPT (arrondi au-dessus), le reste en RS. Une récup est valable jusqu\'au 31 décembre de l\'année suivante : celles de l\'année d\'avant sont posées en premier. Les reports saisis ici sont ceux du 1er janvier ' + y0 + ' ; les années suivantes, l\'appli les calcule. Après un nouvel agent, enregistrez les paramètres pour faire apparaître sa ligne.</p></div>';
     const frDate = function (k) { return k.slice(8, 10) + '/' + k.slice(5, 7) + '/' + k.slice(0, 4); };
     const per = (c.cycle.optionPeriods || []).map(function (p) { return frDate(p.from) + ' ' + frDate(p.to); }).join('\n');
     h += '<div class="card"><h2 style="margin-top:0">Cycle</h2><div class="row">' +
@@ -1379,19 +1403,24 @@
       '<p class="muted">Par type de jour (weekday, saturday, sunday) et par vacation (J1, J2, J3), la liste des horaires attribués dans l\'ordre du rang (rang 1 = J1-1, etc.). Utilisés pendant la période d\'option (avec J0). Valeurs par défaut : grille « NORMALE AVEC TDS OPTION 1 », note de service TDS LFBO 2027, pages 3 à 5.</p></div>';
     h += '<button class="btn" data-act="params-save">Enregistrer les paramètres</button>';
     $('#tab-params').innerHTML = h;
+    const ys = $('#p-lv-year'); if (ys) ys.onchange = function () { excKeep(); excYear = +ys.value; $('#lv-exc-y').textContent = excYear;
+      $$('#lv-table tbody tr').forEach(function (tr) { const i = $('[data-exc]', tr); if (i) i.value = +(excDraft[tr.dataset.agent] || {})[excYear] || 0; }); };
   }
-  function agentRow(a) {
+  function agentRow(a, firstRen) {
     const ini = state.initial[a.id] || {};
-    return '<tr data-reg="' + (a.reg !== undefined ? a.reg : agentReg(a)) + '"><td class="ag-move"><span class="ag-grip" draggable="true" title="Glisser pour changer l\'ordre">⠿</span>' +
+    return '<tr data-reg="' + (a.reg !== undefined ? a.reg : agentReg(a)) + '"' + (firstRen ? ' class="ren-first" title="Renforts"' : '') + '><td class="ag-move"><span class="ag-grip" draggable="true" title="Glisser pour changer l\'ordre">⠿</span>' +
       '<button class="ag-mv" data-act="ag-up" title="Monter">▲</button><button class="ag-mv" data-act="ag-down" title="Descendre">▼</button></td><td><input data-k="id" value="' + esc(a.id) + '" size="6"></td><td><input type="checkbox" data-k="renfort"' + (a.renfort ? ' checked' : '') + '></td><td><input type="checkbox" data-k="cdt"' + (a.cdt ? ' checked' : '') + '></td>' +
       COUNTER_FIELDS.map(function (f) { return '<td><input type="number" step="any" data-c="' + f[0] + '" value="' + (ini[f[0]] || 0) + '" style="width:70px"></td>'; }).join('') +
       '<td><button class="x" data-act="ag-del">✕</button></td></tr>';
   }
   /* ---------- Ordre des agents dans Paramètres (Damien, 06/12/2026) ----------
    * Glisser la poignée ⠿ d'une ligne, ou ▲ ▼ : l'ordre (a.reg) est enregistré aussitôt, sans toucher aux autres
-   * champs du tableau. Les CDT restent en tête : une ligne ne se déplace que parmi celles du même groupe (case CDT). */
+   * champs du tableau. Les CDT restent en tête et les renforts en bas : une ligne ne se déplace que dans son groupe. */
   let agDrag = null, agDragOrder = '';
-  function agIsCdt(tr) { const c = $('[data-k=cdt]', tr); return !!(c && c.checked); }
+  function agIsCdt(tr) { // groupe de la ligne : renfort, CDT ou équipe
+    const r = $('[data-k=renfort]', tr), c = $('[data-k=cdt]', tr);
+    return r && r.checked ? 'R' : c && c.checked ? 'C' : 'E';
+  }
   function agRowsKey() { return $$('#ag-table tbody tr').map(function (tr) { return tr.dataset.reg; }).join(','); }
   function agSaveOrder() {
     const rows = $$('#ag-table tbody tr'), byId = {}, byReg = {}, done = new Set();
@@ -1410,7 +1439,7 @@
   function agMove(tr, up) {
     const other = up ? tr.previousElementSibling : tr.nextElementSibling;
     if (!other) return;
-    if (agIsCdt(other) !== agIsCdt(tr)) { toast('Les CDT restent en tête de liste : déplacement limité à leur groupe.'); return; }
+    if (agIsCdt(other) !== agIsCdt(tr)) { toast('Les CDT restent en tête et les renforts en bas : déplacement limité à leur groupe.'); return; }
     tr.parentNode.insertBefore(tr, up ? other : other.nextSibling);
     agSaveOrder();
   }
@@ -1493,11 +1522,21 @@
       Object.assign(c, { quotas: qb.quotas, bc: qb.bc, quotaTypes: quotaTypes, agents: agents, tables: tables, tablesCreuse: tablesCreuse, holidays: hol, cardinal: +$('#p-card').value || 0, minStaff: +$('#p-min').value || 1, nightCount: +$('#p-nights').value || 0, j0Range: $('#p-j0').value.trim(), j0RangeSunday: $('#p-j0sun').value.trim(), j2EarlyMax: j2e, absenceCredit: Math.min(1, Math.max(0, parseFloat($('#p-abscredit').value) || 0)), maxNightsMonth: Math.max(1, +$('#p-maxnights').value || 3), maxN1Month: Math.max(1, +$('#p-maxn1').value || 2), maxMealMonth: Math.max(1, +$('#p-maxmeal').value || 1), nightShare: Math.min(1, Math.max(0.3, parseFloat($('#p-share').value) || 0.5)), weights: weights });
       c.cycle = { anchor: anchor, normal: normal, optionPeriods: periods };
       const lvNum = function (sel, def) { const v = parseFloat($(sel).value); return isFinite(v) && v >= 0 ? v : def; };
-      c.leave = { cf: lvNum('#p-lv-cf', P.DEFAULT_LEAVE.cf), cycles: lvNum('#p-lv-cyc', P.DEFAULT_LEAVE.cycles), rptYear: lvNum('#p-lv-rpt', P.DEFAULT_LEAVE.rptYear) };
+      const until = {};
+      $('#p-lv-until').value.split('\n').forEach(function (l, n) {
+        if (!l.trim()) return;
+        const k = P.normalizeDate((l.match(/\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2}/) || [])[0]);
+        if (!k) throw new Error('date limite des reports, ligne ' + (n + 1) + ' : date au format JJ/MM/AAAA attendue (ex. 07/03/2027).');
+        until[k.slice(0, 4)] = k;
+      });
+      c.leave = { cf: lvNum('#p-lv-cf', P.DEFAULT_LEAVE.cf), cycles: lvNum('#p-lv-cyc', P.DEFAULT_LEAVE.cycles), rptYear: lvNum('#p-lv-rpt', P.DEFAULT_LEAVE.rptYear), reportUntil: until };
+      excKeep();
       const la = {};
       $$('#lv-table tbody tr').forEach(function (tr) {
         if (!seen.has(tr.dataset.agent)) return; // agent supprimé ou renommé
         const v = {}; $$('[data-lv]', tr).forEach(function (i) { v[i.dataset.lv] = Math.max(0, parseFloat(i.value) || 0); });
+        const ex = {}; Object.keys(excDraft[tr.dataset.agent] || {}).forEach(function (y) { if (excDraft[tr.dataset.agent][y] > 0) ex[y] = excDraft[tr.dataset.agent][y]; });
+        if (Object.keys(ex).length) v.exc = ex;
         la[tr.dataset.agent] = v;
       });
       c.leaveAgents = la;

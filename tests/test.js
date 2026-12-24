@@ -741,18 +741,37 @@ const c = P.computeCounters(all, cfg, {});
   const j0 = (date, id) => ({ date, role: 'J0', assign: { [id]: { slot: 'J0', kind: 'J0', rank: 1, range: '10:00-18:30' } } });
   const days = ['2027-02-10', '2027-03-10', '2027-04-10', '2027-05-10', '2027-12-31'].map(d => j0(d, 'A1'));
   const y1 = P.leaveBalance(cl, rq, days, 2027, 2027), a1 = y1.A1;
-  assert.deepStrictEqual(a1.CF, { droit: 19, pose: 3, reste: 16 }, 'CF : 1 par jour de vacation, sans doublon');
-  assert.deepStrictEqual(y1.A2.CYC, { droit: 3, pose: 1, reste: 2 }); assert.strictEqual(y1.A3.CYC.pose, 2, 'congé cycle sur deux cycles');
+  assert.deepStrictEqual(a1.CF, { droit: 19, report: 0, pose: 3, reste: 16, expire: 0, limite: '2027-03-07' }, 'CF : 1 par jour de vacation, sans doublon');
+  assert.deepStrictEqual(y1.A2.CYC, { droit: 3, report: 0, pose: 1, reste: 2, expire: 0, limite: '2027-03-07' }); assert.strictEqual(y1.A3.CYC.pose, 2, 'congé cycle sur deux cycles');
   assert.strictEqual(a1.j0, 4, 'le J0 du 31/12 est crédité l\'année suivante');
   assert.deepStrictEqual(a1.RPT, { report: 2, acquis: 6, pose: 3, reste: 5, expire: 0 }, 'RPT : 3 des J0 (2/3 arrondi au-dessus) + 1 + 2 forfaitaires, report posé en premier');
   assert.deepStrictEqual(a1.RS, { report: 1, acquis: 1, pose: 0, reste: 2, expire: 1 }, 'RS : le tiers restant des J0');
   assert.deepStrictEqual(y1.A2.RMT, { report: 0, acquis: 0, pose: 2, reste: -2, expire: 0 }, 'RMT posées sans droit : solde négatif');
   assert(!y1.R1, 'renforts hors soldes');
   const y2 = P.leaveBalance(cl, rq, days, 2028, 2027).A1;
-  assert.deepStrictEqual(y2.CF, { droit: 19, pose: 0, reste: 19 }, 'congés remis à neuf chaque année');
+  assert.deepStrictEqual(y2.CF, { droit: 19, report: 16, pose: 0, reste: 35, expire: 16, limite: '2028-03-05' }, 'reste de CF reporté, à poser avant la date limite');
   assert.deepStrictEqual(y2.RPT, { report: 5, acquis: 4, pose: 0, reste: 9, expire: 5 }, 'reste de 2027 valable en 2028, à poser avant le 31/12');
   assert.deepStrictEqual(y2.RS, { report: 1, acquis: 0, pose: 0, reste: 1, expire: 1 }, 'report de départ perdu fin 2027');
-  console.log('congés et récups : OK (CF ' + a1.CF.reste + '/19, RPT ' + a1.RPT.reste + ', RS ' + a1.RS.reste + ', validité jusqu\'à N+1)');
+  // reports de CF / cycles : posés avant la date limite d'abord sur le report, sinon perdus ; congés exceptionnels par année
+  const cr = { ...cl, leaveAgents: { A5: { cf: 4, cyc: 1, exc: { 2027: 2 } } } };
+  const rq2 = [
+    { agent: 'A5', from: '2027-01-01', to: '2027-01-03', type: 'CF' },   // 3 CF avant le 07/03 : sur le report (4)
+    { agent: 'A5', from: '2027-03-14', to: '2027-03-14', type: 'CF' },   // après la date limite : sur les droits de l'année
+    { agent: 'A5', from: '2027-04-13', to: '2027-04-13', type: 'CYC' },  // congé cycle après la date limite : report de cycle perdu
+    { agent: 'A5', from: '2027-02-06', to: '2027-02-08', type: 'EXC' }   // 3 jours exceptionnels pour 2 droits
+  ];
+  const r5 = P.leaveBalance(cr, rq2, [], 2027, 2027).A5;
+  assert.deepStrictEqual(r5.CF, { droit: 19, report: 4, pose: 4, reste: 19, expire: 1, limite: '2027-03-07' }, 'report CF : 3 sur 4 posés avant la limite');
+  assert.deepStrictEqual(r5.CYC, { droit: 3, report: 1, pose: 1, reste: 3, expire: 1, limite: '2027-03-07' }, 'report de cycle non posé avant la limite');
+  assert.deepStrictEqual(r5.EXC, { droit: 2, pose: 3, reste: -1 }, 'congés exceptionnels : droits de l\'année, dépassement signalé');
+  const r6 = P.leaveBalance(cr, rq2, [], 2028, 2027).A5;
+  assert.strictEqual(r6.CF.report, 18, 'seuls les droits de 2027 non posés passent en 2028 (le report perdu ne revient pas)');
+  assert.strictEqual(r6.CYC.report, 2); assert.deepStrictEqual(r6.EXC, { droit: 0, pose: 0, reste: 0 }, 'congés exceptionnels sans report');
+  const nolim = P.leaveBalance({ ...cr, leave: { cf: 19, cycles: 3, rptYear: 1, reportUntil: {} } }, rq2, [], 2027, 2027).A5;
+  assert.strictEqual(nolim.CF.expire, 0, 'sans date limite, le report vaut toute l\'année'); assert.strictEqual(nolim.CF.reste, 19);
+  const over = P.leaveBalance(cr, rq2.concat([{ agent: 'A5', from: '2027-04-01', to: '2027-12-31', type: 'CF' }]), [], 2027, 2027).A5.CF;
+  assert(over.reste < 0 && over.expire === 1, 'CF posés après la limite au-delà des droits : dépassement, même avec un report non posé');
+  console.log('congés et récups : OK (CF ' + a1.CF.reste + '/19, RPT ' + a1.RPT.reste + ', RS ' + a1.RS.reste + ', reports CF / cycles jusqu\'à la fin des vacances d\'hiver, congés exceptionnels)');
 }
 console.table(Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { h: +v.hours.toFixed(1), nuits: v.nights, N1: v.n1, repas: v.meal, soir: v.evenings, nWE: v.nightWE, tard: v.late, tot: v.early, j0: v.j0, jours: v.days }])));
 console.log('nuits:', nights, '| jours sans CDT:', noCdt, '| J0 hors N1:', j0n);
