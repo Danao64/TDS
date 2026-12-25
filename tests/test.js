@@ -687,6 +687,47 @@ all.filter(d => d.role === 'J3').forEach(d => {
   assert(tried >= 10 && ok === tried, 'moins servi sans N1 dans le mois : ' + (tried - ok) + ' / ' + tried);
   console.log('moins servi en N1 : OK (N1 dans le mois ; exception si N1 au cycle précédent ; N1 pour le moins servi ' + ok + ' mois sur ' + tried + ')');
 }
+// ---- même règle pour le repas et le J0 (Damien, 26/12/2026) : le moins servi en fait un dans le mois, sauf s'il l'a fait
+// au cycle précédent ; au plus 1 J0 par agent et par mois. Années simulées (7 agents, période d'option avril-octobre,
+// congés au hasard) où la version précédente ratait un repas du moins servi (graine 11) et donnait 2 J0 dans un mois (23).
+{
+  const ids7 = cfg.agents.filter(a => !a.renfort).map(a => a.id);
+  const cy = { ...cfg, agents: cfg.agents.filter(a => !a.renfort), cycle: { ...cfg.cycle, optionPeriods: [{ from: '2027-04-01', to: '2027-10-31' }] } };
+  assert.strictEqual(P.caps(cy).j0, 1, 'au plus 1 J0 par agent et par mois par défaut');
+  let mealTried = 0, mealOk = 0, j0Two = 0, j0Months = 0;
+  [11, 23].forEach(s0 => {
+    let sd = s0; const rr = () => (sd = (sd * 16807) % 2147483647) / 2147483647, rq = [];
+    for (let i = 0; i < 40; i++) { const a = 'A' + (1 + Math.floor(rr() * 7)), d = P.addDays('2027-01-01', Math.floor(rr() * 360)); rq.push({ agent: a, from: d, to: P.addDays(d, Math.floor(rr() * 6)), type: 'CF' }); }
+    let dy = [];
+    for (let m = 1; m <= 12; m++) {
+      const mo = '2027-' + String(m).padStart(2, '0'), b = P.computeCounters(dy, cy, {});
+      const rate = ids7.reduce((x, i) => x + b[i].meal, 0) / Math.max(1, ids7.reduce((x, i) => x + P.effDays(b[i], cy, 'meal'), 0));
+      const dv = ids7.map(i => b[i].meal - rate * P.effDays(b[i], cy, 'meal')), least = dy.length ? ids7[dv.indexOf(Math.min(...dv))] : null;
+      const r = P.generateMonth(cy, rq, b, mo, null, hist(dy, mo));
+      const prevMeal = dy.some(d => d.date >= P.addDays(mo + '-01', -7) && d.assign[least] && d.assign[least].meal);
+      if (least && !prevMeal && Math.max(...dv) - Math.min(...dv) >= P.LEAST_GAP && r.days.some(d => d.role === 'J3' && d.assign[least])) {
+        mealTried++; if (r.days.some(d => d.assign[least] && d.assign[least].meal)) mealOk++;
+      }
+      if (r.days.some(d => d.role === 'J0')) j0Months++;
+      ids7.forEach(i => { if (r.days.filter(d => d.role === 'J0' && d.assign[i]).length > 1) j0Two++; });
+      dy = dy.concat(r.days);
+    }
+  });
+  assert(mealTried >= 10 && mealOk === mealTried, 'moins servi sans repas dans le mois : ' + (mealTried - mealOk) + ' / ' + mealTried);
+  assert(j0Months >= 10 && j0Two === 0, 'agent avec 2 J0 dans un mois : ' + j0Two);
+  // 2e J0 inévitable (un seul agent disponible) : accepté avec alerte
+  const solo = { ...cy, agents: [{ id: 'A1', cdt: true }, { id: 'A2' }].map(a => ({ renfort: false, cdt: false, ...a })), minStaff: 1 };
+  const rs = P.generateMonth(solo, [{ agent: 'A2', from: '2027-05-01', to: '2027-05-31', type: 'ABS' }], {}, '2027-05', null, []);
+  const j0s = rs.days.filter(d => d.role === 'J0');
+  assert(j0s.length >= 2 && j0s.every(d => d.assign.A1), 'seul agent disponible : il tient tous les J0');
+  assert(j0s.slice(1).every(d => d.warnings.some(w => /e J0 ce mois \(plafond 1\)/.test(w))), 'alerte au-delà de 1 J0 dans le mois');
+  // échange manuel : alerte si l'agent a déjà un J0 dans le mois, pas pour un échange de deux J0
+  const mj = rs.days, d1 = j0s[0], d2 = j0s[1];
+  const sw = mj.map(d => JSON.parse(JSON.stringify(d))); sw.find(d => d.date === d2.date).assign = { A2: d2.assign.A1 };
+  assert(P.j0Check(solo, [], sw, d1.date, 'A2').warns.some(w => /2e J0 du mois pour A2/.test(w)), 'don du J0 : 2e J0 du mois signalé');
+  assert(!P.j0Check(solo, [], sw, d1.date, 'A2', d2.date).warns.some(w => /J0 du mois/.test(w)), 'échange de deux J0 : pas d\'alerte');
+  console.log('repas et J0 du moins servi : OK (repas pour le moins servi ' + mealOk + ' mois sur ' + mealTried + ' ; aucun agent à 2 J0 dans un mois sur ' + j0Months + ' mois à J0 ; 2e J0 inévitable signalé)');
+}
 // ---- congé exceptionnel (EXC, Damien 24/12/2026) : affiché « Exc », congé (pas de J0 la veille, mail « Congés »), décompté sur alpha, hors soldes
 {
   assert.strictEqual(P.requestSpan(cfg, { agent: 'A2', from: '2027-03-01', type: 'Exceptionnel' }).type, 'EXC');
