@@ -622,7 +622,70 @@ all.filter(d => d.role === 'J3').forEach(d => {
   // sans historique (premier mois), la règle ne joue pas
   assert.deepStrictEqual(P.generateMonth(cfg, requests, {}, '2027-01', null, []).days.map(d => JSON.stringify(d.assign)),
     P.generateMonth({ ...cfg, weights: { gap: 0 } }, requests, {}, '2027-01', null, []).days.map(d => JSON.stringify(d.assign)));
+  // garde : la règle ne porte jamais l'écart de N1 entre agents au-delà de 2 (Damien, 25/12/2026). A3 a fait une N1 le
+  // 27/01 et il est de nuit le 02/02 (créneau imposé J3-3) : à égalité de N1 avec les autres, la règle lui évite la N1 ;
+  // en retard d'une N1 ou plus (le moins servi, sans N1 ce mois), il la garde : l'écart n'atteint jamais 2.
+  const jan = all.filter(d => d.date < '2027-02-01').map(d => JSON.parse(JSON.stringify(d)));
+  const j27 = jan.find(d => d.date === '2027-01-27');
+  Object.values(j27.assign).forEach(x => { delete x.n1; });
+  const a3 = j27.assign.A3 || (j27.assign.A3 = { slot: 'J3-3', kind: 'J3', rank: 3, range: j27.assign[Object.keys(j27.assign)[0]].range }); a3.n1 = true;
+  const ids7 = cfg.agents.filter(a => !a.renfort).map(a => a.id), rqA3 = [{ agent: 'A3', from: '2027-02-02', to: '2027-02-02', type: 'FIXE', value: 'J3-3' }];
+  const n1On = (late) => {
+    const b = P.computeCounters(jan, cfg, {}), lo = Math.min(...ids7.map(i => b[i].n1));
+    ids7.forEach(i => { b[i].n1 = lo + 2; }); b.A3.n1 = lo + 2 - late;
+    const d = P.generateMonth(cfg, rqA3, b, '2027-02', null, hist(jan, '2027-02')).days.find(x => x.date === '2027-02-02');
+    assert(d.assign.A3 && d.assign.A3.rank <= 3, 'A3 de nuit le 02/02');
+    return !!d.assign.A3.n1;
+  };
+  assert(!n1On(0), 'à égalité de N1, pas de 2e N1 en 7 jours pour A3');
+  assert(n1On(1), 'A3 en retard d\'une N1, le moins servi sans N1 ce mois : il garde la N1 (sinon écart de 2)');
+  assert(n1On(2), 'A3 en retard de 2 N1 garde la N1');
   console.log('mois précédent : OK — à moins de ' + P.GAP_DAYS + ' jours d\'un mois à l\'autre : N1 ' + g0.n1 + ' → ' + g.n1 + ', repas ' + g0.meal + ' → ' + g.meal + ', plus de 3 nuits ' + g0.nights + ' → ' + g.nights + ', J0 de suite ' + g.j0);
+}
+// ---- le moins servi en N1 fait une N1 dans le mois (Damien, 25/12/2026), sauf s'il a fait la N1 au cycle précédent
+{
+  const feb = all.filter(d => d.date < '2027-03-01').map(d => JSON.parse(JSON.stringify(d)));
+  const ids7 = cfg.agents.filter(a => !a.renfort).map(a => a.id);
+  const j26 = feb.find(d => d.date === '2027-02-26'); assert.strictEqual(j26.role, 'J3');
+  const marchFor = (n1Prev) => {
+    const h = feb.map(d => JSON.parse(JSON.stringify(d))), d26 = h.find(d => d.date === '2027-02-26');
+    Object.values(d26.assign).forEach(x => { delete x.n1; });
+    const n1Holder = n1Prev ? 'A3' : Object.keys(d26.assign).find(i => i !== 'A3' && d26.assign[i].rank <= 3 && !d26.assign[i].meal);
+    if (!d26.assign[n1Holder]) d26.assign[n1Holder] = { slot: 'J3-3', kind: 'J3', rank: 3, range: Object.values(d26.assign)[0].range };
+    d26.assign[n1Holder].rank = Math.min(d26.assign[n1Holder].rank, 3); d26.assign[n1Holder].n1 = true; delete d26.assign[n1Holder].meal;
+    const b = P.computeCounters(h, cfg, {}), lo = Math.min(...ids7.map(i => b[i].n1));
+    ids7.forEach(i => { b[i].n1 = lo + 1; }); b.A3.n1 = lo; // A3 en retard d'une N1 sur tous les autres
+    return P.generateMonth(cfg, [], b, '2027-03', null, hist(h, '2027-03'));
+  };
+  const r1 = marchFor(false);
+  assert(r1.days.some(d => d.assign.A3 && d.assign.A3.n1), 'le moins servi (A3) fait une N1 en mars');
+  assert(!r1.warnings.some(w => w.startsWith('A3 : le moins servi')));
+  const r2 = marchFor(true), first = r2.days.find(d => d.role === 'J3');
+  assert(!(first.assign.A3 && first.assign.A3.n1), 'N1 au cycle précédent : pas de N1 au J3 suivant pour A3');
+  assert(!r2.warnings.some(w => w.startsWith('A3 : le moins servi')), 'N1 au cycle précédent : pas d\'obligation ni d\'alerte');
+  // années simulées (7 agents, période d'option avril-octobre, congés au hasard, règle du mois précédent arrêtée) où,
+  // avant cette règle, le moins servi en N1 au début d'un mois finissait le mois sans N1 alors qu'il était de J3
+  let tried = 0, ok = 0;
+  const cy = { ...cfg, agents: cfg.agents.filter(a => !a.renfort), weights: { gap: 0 },
+    cycle: { ...cfg.cycle, optionPeriods: [{ from: '2027-04-01', to: '2027-10-31' }] } };
+  [23, 101].forEach(s0 => {
+    let sd = s0; const rr = () => (sd = (sd * 16807) % 2147483647) / 2147483647, rq = [];
+    for (let i = 0; i < 40; i++) { const a = 'A' + (1 + Math.floor(rr() * 7)), d = P.addDays('2027-01-01', Math.floor(rr() * 360)); rq.push({ agent: a, from: d, to: P.addDays(d, Math.floor(rr() * 6)), type: 'CF' }); }
+    let dy = [];
+    for (let m = 1; m <= 12; m++) {
+      const mo = '2027-' + String(m).padStart(2, '0'), b = P.computeCounters(dy, cy, {});
+      const rate = ids7.reduce((x, i) => x + b[i].n1, 0) / Math.max(1, ids7.reduce((x, i) => x + P.effDays(b[i], cy, 'n1'), 0));
+      const dv = ids7.map(i => b[i].n1 - rate * P.effDays(b[i], cy, 'n1')), least = dy.length ? ids7[dv.indexOf(Math.min(...dv))] : null;
+      const r = P.generateMonth(cy, rq, b, mo, null, hist(dy, mo));
+      const prevN1 = dy.some(d => d.date >= P.addDays(mo + '-01', -7) && d.assign[least] && d.assign[least].n1);
+      if (least && !prevN1 && Math.max(...dv) - Math.min(...dv) >= P.LEAST_GAP && r.days.some(d => d.role === 'J3' && d.assign[least])) {
+        tried++; if (r.days.some(d => d.assign[least] && d.assign[least].n1)) ok++;
+      }
+      dy = dy.concat(r.days);
+    }
+  });
+  assert(tried >= 10 && ok === tried, 'moins servi sans N1 dans le mois : ' + (tried - ok) + ' / ' + tried);
+  console.log('moins servi en N1 : OK (N1 dans le mois ; exception si N1 au cycle précédent ; N1 pour le moins servi ' + ok + ' mois sur ' + tried + ')');
 }
 // ---- congé exceptionnel (EXC, Damien 24/12/2026) : affiché « Exc », congé (pas de J0 la veille, mail « Congés »), décompté sur alpha, hors soldes
 {

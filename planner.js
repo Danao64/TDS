@@ -479,7 +479,9 @@
   // regardés sur GAP_DAYS jours glissants à cheval sur le mois N-1 (règle souple, coût W.gap) ; le J0 évite un agent
   // qui l'a tenu dans les J0_GAP_DAYS jours avant le mois (départage à nombre de J0 égal). L'historique fourni à
   // generateMonth doit couvrir au moins GAP_DAYS jours (HISTORY_DAYS).
-  const GAP_DAYS = 24, J0_GAP_DAYS = 12, HISTORY_DAYS = 30; // 24 jours = 4 cycles (Damien, 25/12/2026)
+  // N1_GAP_SPREAD : la règle ne doit jamais amener l'écart de N1 entre agents (max − min, rapporté aux jours travaillés)
+  // à 2 ou plus, et ne prive jamais de N1 l'agent nettement le moins servi qui n'en a pas encore ce mois (Damien, 25/12/2026).
+  const GAP_DAYS = 24, J0_GAP_DAYS = 12, HISTORY_DAYS = 30, N1_GAP_SPREAD = 2; // 24 jours = 4 cycles (Damien, 25/12/2026)
   // Priorités d'équilibre (décision de Damien, 13/11/2026) : N1, nuits et repas passent avant tout le reste.
   // Poids utilisés par le lissage du mois à la place des pondérations ordinaires pour ces trois compteurs
   // (environ 100 fois plus lourds) : un échange qui les déséquilibre n'est jamais accepté pour gagner sur
@@ -493,6 +495,11 @@
   // au-dessus) des J3 où l'agent est présent, pour qu'un agent peu présent ne fasse pas toutes ses J3 de nuit
   // (ex. 4 J3 présents : 2 nuits, pas 3). Règle souple (SHARE_PENALTY), le rang 1 chef de tour reste prioritaire.
   const CAP_PENALTY = 1e4, SHARE_PENALTY = 1e4;
+  // Le moins servi en N1 fait une N1 dans le mois (Damien, 25/12/2026) : règle générale, dans la mesure du possible
+  // (sous les plafonds de nuits et la part de nuits), alerte sinon. LEAST_GAP : retard minimal sur le plus servi pour
+  // qu'elle joue (à égalité, rien à rattraper).
+  // CYCLE_N1_DAYS : N1 « au cycle précédent » = au plus un cycle (6 jours) avant le J3 regardé.
+  const LEAST_PENALTY = 5e3, LEAST_GAP = 0.5, CYCLE_N1_DAYS = 7;
   function caps(cfg) {
     return { nights: cfg.maxNightsMonth === undefined ? 3 : +cfg.maxNightsMonth, n1: cfg.maxN1Month === undefined ? 2 : +cfg.maxN1Month,
       meal: cfg.maxMealMonth === undefined ? 1 : +cfg.maxMealMonth, share: cfg.nightShare === undefined ? 0.5 : +cfg.nightShare };
@@ -548,7 +555,15 @@
     });
     // nombre de f (n1, meal, night, j0) de l'agent le mois d'avant, à moins de span jours du jour k
     const nearBefore = function (id, f, k, span) { const h = before[id]; return h ? h[f].filter(function (z) { return daysBetween(z, k) < (span || GAP_DAYS); }).length : 0; };
-    const gapN1 = function (id, k) { return renfortIds.has(id) ? 0 : nearBefore(id, 'n1', k) * W.gap; };
+    // agent nettement le moins servi en N1 (au moins une demi-N1 derrière tous les autres) et sans N1 ce mois
+    // (held = 1 : sans compter la N1 qu'il tient en ce moment, pour le lissage) : la règle ne l'écarte pas de la N1
+    const n1Least = function (id, held, k) {
+      if (monthN1[id] - (held || 0) > 0) return false;
+      if (k && nearBefore(id, 'n1', k, CYCLE_N1_DAYS)) return false; // N1 au cycle précédent : pas de 2e N1 de suite
+      const ref = teamRef(counters, regular, cfg, ['n1']), d = devFrom(counters[id], 'n1', ref, cfg) - (held || 0);
+      return regular.every(function (r) { return r === id || devFrom(counters[r], 'n1', ref, cfg) - d >= 0.5; });
+    };
+    const gapN1 = function (id, k, held) { const n = renfortIds.has(id) ? 0 : nearBefore(id, 'n1', k); return n && !n1Least(id, held, k) ? n * W.gap : 0; };
     const gapMeal = function (id, k) { return renfortIds.has(id) ? 0 : nearBefore(id, 'meal', k) * W.gap; };
     // nuit de trop sur 30 jours glissants : nuits du mois d'avant encore dans la fenêtre + nuits du mois déjà faites
     const gapNight = function (id, k, done) { return !renfortIds.has(id) && nearBefore(id, 'night', k) && nearBefore(id, 'night', k) + done >= CAP.nights ? W.gap : 0; };
@@ -584,6 +599,25 @@
     regular.forEach(function (id) { j3Pres += presJ3[id]; });
     const teamShare = j3Pres ? cfg.nightCount * j3Days / j3Pres : 0;
     cfg.agents.forEach(function (a) { shareCap[a.id] = nightShareCap(cfg, presJ3[a.id], teamShare); });
+    // agents les moins servis en N1 au début du mois, présents sur au moins un J3 : ils doivent faire une N1 ce mois
+    const leastN1 = {};
+    (function () {
+      const ref0 = teamRef(counters, regular, cfg, ['n1']), dv = {};
+      regular.forEach(function (id) { dv[id] = devFrom(counters[id], 'n1', ref0, cfg); });
+      const pres = regular.filter(function (id) { return presJ3[id] > 0; });
+      if (!pres.length) return;
+      const lo = Math.min.apply(null, pres.map(function (id) { return dv[id]; })), hi = Math.max.apply(null, regular.map(function (id) { return dv[id]; }));
+      if (hi - lo < LEAST_GAP) return;
+      // sauf s'il a fait la N1 au cycle précédent (dernier J3 avant le mois, Damien 25/12/2026)
+      let firstJ3 = null; for (let k = from; k <= to && !firstJ3; k = addDays(k, 1)) if (roles[k] === 'J3') firstJ3 = k;
+      pres.forEach(function (id) {
+        if (firstJ3 && nearBefore(id, 'n1', firstJ3, CYCLE_N1_DAYS)) return;
+        if (dv[id] <= lo + 0.25 && hi - dv[id] >= LEAST_GAP) leastN1[id] = true;
+      });
+    })();
+    // bonus pour sa 1re N1 du mois ; entre plusieurs moins servis, d'abord celui qui a déjà fait le plus de nuits ce mois
+    // (il lui reste le moins d'occasions avant le plafond)
+    const leastCost = function (id) { return leastN1[id] && monthN1[id] === 0 ? -LEAST_PENALTY - 50 * monthN[id] : 0; };
     const overShare = function (id, n) { return renfortIds.has(id) ? 0 : Math.max(0, (n === undefined ? monthN[id] + 1 : n) - shareCap[id]); };
     function applyAssign(day, id, kind, rank, rangeStr) {
       day.assign[id] = { slot: kind === 'J0' ? 'J0' : kind + '-' + rank, kind: kind, rank: rank, range: rangeStr };
@@ -656,6 +690,16 @@
 
       // N1 (reste éveillé) et repas : deux agents différents parmi ceux qui font la nuit
       if (kind === 'J3') {
+        // Règle du mois précédent bridée (Damien, 25/12/2026) : quand elle joue ce jour-là, un agent dont la N1 amènerait
+        // l'écart de N1 entre agents à N1_GAP_SPREAD ou plus perd l'avantage qu'elle lui donne (même coût W.gap).
+        const gapToday = out.items.some(function (it) { return it.rank <= cfg.nightCount && gapN1(it.id, k) > 0; });
+        const n1Spread = function (x) {
+          if (!gapToday || renfortIds.has(x)) return 0;
+          let hi = -Infinity, lo = Infinity;
+          regular.forEach(function (id) { const d = dev(id, 'n1') + (id === x ? 1 : 0); if (d > hi) hi = d; if (d < lo) lo = d; });
+          return hi - lo >= N1_GAP_SPREAD - 1e-9 ? W.gap : 0; // écart de 2 ou plus : refusé
+        };
+        const n1Gap = function (id) { return gapN1(id, k) + n1Spread(id); };
         const night = out.items.filter(function (it) { return it.rank <= cfg.nightCount; });
         const hasN1 = night.some(function (it) { return it.n1; }), hasMeal = night.some(function (it) { return it.meal; });
         const plain = function () { return night.filter(function (it) { return !it.n1 && !it.meal; }); };
@@ -666,14 +710,14 @@
           cand.forEach(function (a) {
             cand.forEach(function (b) {
               if (a === b) return;
-              const c = W.n1 * dev(a.id, 'n1') + n1Cost(a.id) + gapN1(a.id, k) + W.meal * dev(b.id, 'meal') + mealCost(b.id) + gapMeal(b.id, k) + jn(a, 'n') + jn(b, 'm');
+              const c = W.n1 * dev(a.id, 'n1') + n1Cost(a.id) + n1Gap(a.id) + leastCost(a.id) + W.meal * dev(b.id, 'meal') + mealCost(b.id) + gapMeal(b.id, k) + jn(a, 'n') + jn(b, 'm');
               if (!best || c < best.c) best = { a: a, b: b, c: c };
             });
           });
           best.a.n1 = true; best.b.meal = true;
         } else {
           if (!hasN1 && cand.length) {
-            cand.sort(function (a, b) { return W.n1 * dev(a.id, 'n1') + n1Cost(a.id) + gapN1(a.id, k) + jn(a, 'n') - W.n1 * dev(b.id, 'n1') - n1Cost(b.id) - gapN1(b.id, k) - jn(b, 'n'); });
+            cand.sort(function (a, b) { return W.n1 * dev(a.id, 'n1') + n1Cost(a.id) + n1Gap(a.id) + leastCost(a.id) + jn(a, 'n') - W.n1 * dev(b.id, 'n1') - n1Cost(b.id) - n1Gap(b.id) - leastCost(b.id) - jn(b, 'n'); });
             cand[0].n1 = true;
           }
           const c2 = plain();
@@ -835,11 +879,14 @@
           f += Math.max(0, monthN[id] - CAP.nights) * CAP_PENALTY + overShare(id, monthN[id]) * SHARE_PENALTY;
           for (let x = 1; x < monthN1[id]; x++) f += n1Cost(id, x);   // 2e N1 : exceptionnelle ; au-delà du plafond : interdite
           f += Math.max(0, monthMeal[id] - CAP.meal) * CAP_PENALTY;   // repas au-delà du plafond mensuel
-          if (before[id]) { // rapprochements avec le mois précédent (fenêtre glissante)
+          if (leastN1[id] && monthN1[id] === 0) f += LEAST_PENALTY;    // le moins servi sans N1 ce mois
+          if (before[id]) { // rapprochements avec le mois précédent (fenêtre glissante) ; N1 : pas si lui retirer sa N1
+            // amènerait l'écart de N1 à N1_GAP_SPREAD ou plus (le plus servi trop loin devant lui)
+            const n1Late = Math.max.apply(null, regular.map(function (r) { return devFrom(counters[r], 'n1', ref, cfg); })) - (devFrom(counters[id], 'n1', ref, cfg) - 1) >= N1_GAP_SPREAD - 1e-9;
             let nights = 0;
             days.forEach(function (d) {
               const a = d.assign[id]; if (!a || d.role !== 'J3') return;
-              if (a.n1) f += gapN1(id, d.date);
+              if (a.n1 && !n1Late) f += gapN1(id, d.date, 1);
               if (a.meal) f += gapMeal(id, d.date);
               if (a.rank <= cfg.nightCount) { f += gapNight(id, d.date, nights); nights++; }
             });
@@ -941,6 +988,7 @@
       if (monthN[a.id] > CAP.nights) warnings.push(a.id + ' : ' + monthN[a.id] + ' nuits ce mois (plafond ' + CAP.nights + ', dépassement inévitable : effectif insuffisant ou journées imposées).');
       if (monthN1[a.id] > CAP.n1) warnings.push(a.id + ' : ' + monthN1[a.id] + ' N1 ce mois (plafond ' + CAP.n1 + ', dépassement inévitable).');
       if (monthN[a.id] <= CAP.nights && overShare(a.id, monthN[a.id]) > 0) warnings.push(a.id + ' : ' + monthN[a.id] + ' nuits pour ' + presJ3[a.id] + ' J3 présent(s) ce mois (au-delà de ' + shareCap[a.id] + ', inévitable : peu d\'agents de nuit disponibles ou chef de tour seul).');
+      if (leastN1[a.id] && monthN1[a.id] === 0 && regular.some(function (r) { return !leastN1[r] && monthN1[r] > 0; })) warnings.push(a.id + ' : le moins servi en N1 n\'a pas de N1 ce mois (inévitable : plafond ou part de nuits, journées figées ou imposées, effectif de nuit).');
       if (monthMeal[a.id] > CAP.meal) warnings.push(a.id + ' : ' + monthMeal[a.id] + ' repas ce mois (plafond ' + CAP.meal + ', dépassement inévitable : trop peu d\'agents de nuit disponibles).');
     });
     days.forEach(checkCdt);
@@ -1343,7 +1391,7 @@
     daysBetween: daysBetween, monthRange: monthRange, normalizeDate: normalizeDate, normalizeType: normalizeType,
     normValue: normValue, frenchHolidays: frenchHolidays, holidaySet: holidaySet, dayType: dayType,
     buildRoles: buildRoles, slotMetrics: slotMetrics, computeCounters: computeCounters, generateMonth: generateMonth,
-    HISTORY_DAYS: HISTORY_DAYS, GAP_DAYS: GAP_DAYS, DEFAULT_OPTION_PERIODS: DEFAULT_OPTION_PERIODS, DEFAULT_QUOTAS: DEFAULT_QUOTAS, DEFAULT_BC: DEFAULT_BC, DEFAULT_QUOTA_TYPES: DEFAULT_QUOTA_TYPES,
+    LEAST_GAP: LEAST_GAP, HISTORY_DAYS: HISTORY_DAYS, GAP_DAYS: GAP_DAYS, N1_GAP_SPREAD: N1_GAP_SPREAD, DEFAULT_OPTION_PERIODS: DEFAULT_OPTION_PERIODS, DEFAULT_QUOTAS: DEFAULT_QUOTAS, DEFAULT_BC: DEFAULT_BC, DEFAULT_QUOTA_TYPES: DEFAULT_QUOTA_TYPES,
     quotaFor: quotaFor, bcFor: bcFor, quotaCheck: quotaCheck, quotaCycle: quotaCycle, quotaRange: quotaRange, cardinalOf: cardinalOf,
     ABSENCE_TYPES: ABSENCE_TYPES, absenceLabel: absenceLabel, cycleSpan: cycleSpan, requestSpan: requestSpan,
     leaveBalance: leaveBalance, DEFAULT_LEAVE: DEFAULT_LEAVE, RECUP_TYPES: RECUP_TYPES,
