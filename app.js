@@ -227,7 +227,7 @@
     try {
       pend.forEach(function (m) {
         const mm = state.months[m];
-        const hist = daysBefore(m).filter(function (x) { return x.date >= P.addDays(P.monthRange(m)[0], -8); });
+        const hist = daysBefore(m).filter(function (x) { return x.date >= P.addDays(P.monthRange(m)[0], -P.HISTORY_DAYS); }); // mois N-1 : fenêtre glissante
         const r = P.updateDays(state.cfg, state.requests, countersBefore(m), m, mm.days, hist, { stable: !!mm.published }); // TDS publié : le moins de changements possible
         delete mm.pending;
         if (!r.result) return;
@@ -862,7 +862,7 @@
     const prev = {};
     if (state.months[month]) state.months[month].days.forEach(function (d) { prev[d.date] = d; });
     const before = sortedMonths().filter(function (m) { return m < month; });
-    const res = P.generateMonth(state.cfg, state.requests, countersBefore(month), month, prev, daysBefore(month).filter(function (x) { return x.date >= P.addDays(P.monthRange(month)[0], -8); }));
+    const res = P.generateMonth(state.cfg, state.requests, countersBefore(month), month, prev, daysBefore(month).filter(function (x) { return x.date >= P.addDays(P.monthRange(month)[0], -P.HISTORY_DAYS); }));
     if (before.length) {
       const last = before[before.length - 1];
       const exp = P.toKey(new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 2, 1))).slice(0, 7);
@@ -1384,7 +1384,7 @@
       '<label>N1 max. par agent et par mois<input type="number" id="p-maxn1" min="1" style="width:90px" value="' + P.caps(c).n1 + '"></label>' +
       '<label>Repas max. par agent et par mois<input type="number" id="p-maxmeal" min="1" style="width:90px" value="' + P.caps(c).meal + '"></label>' +
       '<label title="Sur le mois, nuits au plus égales à cette part des J3 où l\'agent est présent (arrondi au-dessus) : 0,5 = 2 nuits pour 4 J3 présents">Part max. de nuits sur les J3 présents<input type="number" id="p-share" step="0.05" min="0.3" max="1" style="width:90px" value="' + P.caps(c).share + '"></label></div><div class="row" style="margin-top:10px">' +
-      [['hours', 'Heures (par h)'], ['night', 'Nuit'], ['evening', 'Soirée J3'], ['nightWE', 'Nuit WE/férié'], ['n1', 'N1 🌙 (par écart)'], ['meal', 'Repas 🍽️ (par écart)'], ['r1', '-1 chef de tour'], ['n1Extra', '2e N1 du mois (exceptionnelle)'], ['j2tot', 'J2 tôt avant une nuit'], ['pref', 'Souhait / évitement']].map(function (x) {
+      [['hours', 'Heures (par h)'], ['night', 'Nuit'], ['evening', 'Soirée J3'], ['nightWE', 'Nuit WE/férié'], ['n1', 'N1 🌙 (par écart)'], ['meal', 'Repas 🍽️ (par écart)'], ['r1', '-1 chef de tour'], ['n1Extra', '2e N1 du mois (exceptionnelle)'], ['gap', 'N1, repas, nuits trop proches du mois précédent'], ['j2tot', 'J2 tôt avant une nuit'], ['pref', 'Souhait / évitement']].map(function (x) {
         return '<label>' + x[1] + '<input type="number" step="any" min="0" data-w="' + x[0] + '" value="' + w[x[0]] + '" style="width:90px"></label>';
       }).join('') +
       '</div><p class="muted">Crédit d\'absence : à 1, un jour d\'absence (congé, récup…) compte comme un jour de présence pour l\'équité des nuits, N1, repas, soirées, etc. : un agent absent rattrape ensuite son retard ; à 0, seule la présence compte. Les heures ne sont pas concernées. Plus le poids est élevé, plus l\'algorithme évite de charger un agent déjà au-dessus du taux d\'équipe sur ce critère. Le poids « souhait » doit rester élevé pour que les demandes soient prioritaires sur l\'équité.</p>' +

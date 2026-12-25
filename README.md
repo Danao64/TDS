@@ -21,6 +21,8 @@ Application web statique (HTML/JS, sans serveur) pour générer le planning mens
 3. **Planning** : choisir le mois → *Générer*. Alertes (effectif < minimum…), échange manuel de deux agents (fige tout le mois ❄, conservé à la régénération), export CSV/Excel.
 4. **Statistiques** : cumul par agent (heures, nuits, N1, repas, soirées, nuits WE/férié, J0, jours travaillés) avec écart au taux d'équipe ; dernière ligne « Taux moyen par agent » : moyenne de chaque compteur (cumul, et « ce mois » en dessous). Les renforts n'apparaissent pas dans les statistiques.
 
+**Continuité avec le mois précédent** : en générant un mois, l'appli regarde aussi les 24 derniers jours (4 cycles) du mois d'avant. Elle évite, dans la mesure du possible, de redonner une N1 ou un repas à un agent qui en a fait un dans ces 24 jours, de lui faire dépasser 3 nuits sur 24 jours, et de lui redonner le J0 s'il a tenu l'un des deux derniers J0 du mois d'avant. C'est une règle souple : l'équité sur l'année reste prioritaire. Réglage : Paramètres › Règles et pondérations › « N1, repas, nuits trop proches du mois précédent » (160 par défaut, 0 pour l'arrêter).
+
 **Ordre des agents** : partout (plannings, Paramètres, listes), l'équipe d'abord, chefs de tour en tête, puis les **renforts tout en bas**, sous une ligne « Renforts » dans les plannings et sous un trait dans Paramètres. Un agent ne se déplace que dans son groupe.
 5. **Données** : sauvegarde / restauration JSON. Générez les mois dans l'ordre : chaque mois s'appuie sur les compteurs des précédents.
 

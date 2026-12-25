@@ -474,7 +474,12 @@
 
   /* ---------- Génération d'un mois ---------- */
   // J2 tardifs et débuts tôt ne sont plus des critères d'équilibre (décision de Damien, 26/11/2026) : comptés pour information seulement.
-  const DEFAULT_WEIGHTS = { hours: 0.125, night: 8, evening: 1, nightWE: 2, n1: 8, meal: 2, r1: 4, j2tot: 25, pref: 40, n1Extra: 40 };
+  const DEFAULT_WEIGHTS = { hours: 0.125, night: 8, evening: 1, nightWE: 2, n1: 8, meal: 2, r1: 4, j2tot: 25, pref: 40, n1Extra: 40, gap: 160 };
+  // Continuité avec le mois précédent (Damien, 25/12/2026) : les plafonds mensuels (1 N1, 1 repas, 3 nuits) sont aussi
+  // regardés sur GAP_DAYS jours glissants à cheval sur le mois N-1 (règle souple, coût W.gap) ; le J0 évite un agent
+  // qui l'a tenu dans les J0_GAP_DAYS jours avant le mois (départage à nombre de J0 égal). L'historique fourni à
+  // generateMonth doit couvrir au moins GAP_DAYS jours (HISTORY_DAYS).
+  const GAP_DAYS = 24, J0_GAP_DAYS = 12, HISTORY_DAYS = 30; // 24 jours = 4 cycles (Damien, 25/12/2026)
   // Priorités d'équilibre (décision de Damien, 13/11/2026) : N1, nuits et repas passent avant tout le reste.
   // Poids utilisés par le lissage du mois à la place des pondérations ordinaires pour ces trois compteurs
   // (environ 100 fois plus lourds) : un échange qui les déséquilibre n'est jamais accepté pour gagner sur
@@ -529,6 +534,24 @@
     const limit = earlyLimit(cfg);
     const byDate = {};
     (history || []).forEach(function (d) { byDate[d.date] = d; });
+    // N1, repas, nuits et J0 de chaque agent dans les jours générés avant le mois (fenêtre glissante, Damien 25/12/2026)
+    const before = {};
+    (history || []).forEach(function (d) {
+      if (d.date >= from || daysBetween(d.date, from) > GAP_DAYS) return;
+      Object.keys(d.assign || {}).forEach(function (id) {
+        const a = d.assign[id], h = before[id] = before[id] || { n1: [], meal: [], night: [], j0: [] };
+        if (a.n1) h.n1.push(d.date);
+        if (a.meal) h.meal.push(d.date);
+        if (a.kind === 'J3' && a.rank <= cfg.nightCount) h.night.push(d.date);
+        if (d.role === 'J0') h.j0.push(d.date);
+      });
+    });
+    // nombre de f (n1, meal, night, j0) de l'agent le mois d'avant, à moins de span jours du jour k
+    const nearBefore = function (id, f, k, span) { const h = before[id]; return h ? h[f].filter(function (z) { return daysBetween(z, k) < (span || GAP_DAYS); }).length : 0; };
+    const gapN1 = function (id, k) { return renfortIds.has(id) ? 0 : nearBefore(id, 'n1', k) * W.gap; };
+    const gapMeal = function (id, k) { return renfortIds.has(id) ? 0 : nearBefore(id, 'meal', k) * W.gap; };
+    // nuit de trop sur 30 jours glissants : nuits du mois d'avant encore dans la fenêtre + nuits du mois déjà faites
+    const gapNight = function (id, k, done) { return !renfortIds.has(id) && nearBefore(id, 'night', k) && nearBefore(id, 'night', k) + done >= CAP.nights ? W.gap : 0; };
     const days = [];
     const CAP = caps(cfg);
     const monthN = {}, monthN1 = {}, monthMeal = {}; // nuits, N1 et repas de chaque agent dans le mois en cours
@@ -617,6 +640,7 @@
               else if (overShare(id) > 0) c += SHARE_PENALTY;                            // au-delà de la moitié des J3 présents
               if (opts.plan && opts.plan.indexOf(id) < 0) c += 1e5;      // équipe de nuit prévue la veille
               if (opts.noEarly && opts.noEarly(id)) c += W.j2tot;        // pas de J2 tôt la veille
+              c += gapNight(id, k, monthN[id]);                         // 3 nuits sur 30 jours glissants (mois N-1 compris)
             }
             if (kind === 'J2' && opts.early && opts.early.has(id) && parseRange(s.range).start <= limit) c -= W.j2tot;
             (idx.prefs.get(id + '|' + k) || []).forEach(function (p) {
@@ -642,19 +666,19 @@
           cand.forEach(function (a) {
             cand.forEach(function (b) {
               if (a === b) return;
-              const c = W.n1 * dev(a.id, 'n1') + n1Cost(a.id) + W.meal * dev(b.id, 'meal') + mealCost(b.id) + jn(a, 'n') + jn(b, 'm');
+              const c = W.n1 * dev(a.id, 'n1') + n1Cost(a.id) + gapN1(a.id, k) + W.meal * dev(b.id, 'meal') + mealCost(b.id) + gapMeal(b.id, k) + jn(a, 'n') + jn(b, 'm');
               if (!best || c < best.c) best = { a: a, b: b, c: c };
             });
           });
           best.a.n1 = true; best.b.meal = true;
         } else {
           if (!hasN1 && cand.length) {
-            cand.sort(function (a, b) { return W.n1 * dev(a.id, 'n1') + n1Cost(a.id) + jn(a, 'n') - W.n1 * dev(b.id, 'n1') - n1Cost(b.id) - jn(b, 'n'); });
+            cand.sort(function (a, b) { return W.n1 * dev(a.id, 'n1') + n1Cost(a.id) + gapN1(a.id, k) + jn(a, 'n') - W.n1 * dev(b.id, 'n1') - n1Cost(b.id) - gapN1(b.id, k) - jn(b, 'n'); });
             cand[0].n1 = true;
           }
           const c2 = plain();
           if (!hasMeal && c2.length) {
-            c2.sort(function (a, b) { return W.meal * dev(a.id, 'meal') + mealCost(a.id) + jn(a, 'm') - W.meal * dev(b.id, 'meal') - mealCost(b.id) - jn(b, 'm'); });
+            c2.sort(function (a, b) { return W.meal * dev(a.id, 'meal') + mealCost(a.id) + gapMeal(a.id, k) + jn(a, 'm') - W.meal * dev(b.id, 'meal') - mealCost(b.id) - gapMeal(b.id, k) - jn(b, 'm'); });
             c2[0].meal = true;
           }
         }
@@ -722,7 +746,8 @@
         const cands = best.length ? best : noN1.length ? noN1 : pool0;
         // Souhait J0 = -2, évitement J0 = +2 sur le nombre de J0 déjà faits : la demande est prioritaire
         // tant que l'écart avec l'agent le moins servi reste borné (équité préservée).
-        const score = function (id) { return counters[id].j0 + (wants(id, 'VEUT') ? -2 : 0) + (wants(id, 'EVITE') ? 2 : 0); };
+        // J0 tenu peu avant le mois (mois N-1) : départage à nombre de J0 égal
+        const score = function (id) { return counters[id].j0 + (wants(id, 'VEUT') ? -2 : 0) + (wants(id, 'EVITE') ? 2 : 0) + (nearBefore(id, 'j0', k, J0_GAP_DAYS) ? 0.5 : 0); };
         cands.sort(function (a, b) { return score(a) - score(b) || counters[a].hours - counters[b].hours || (a < b ? -1 : 1); });
         const imposed = pool0.filter(function (id) { return idx.fixed.get(id + '|' + k) === 'J0'; });
         // J0 échangé à la main (verrou 🔒) : conservé tant que l'agent est disponible
@@ -810,6 +835,15 @@
           f += Math.max(0, monthN[id] - CAP.nights) * CAP_PENALTY + overShare(id, monthN[id]) * SHARE_PENALTY;
           for (let x = 1; x < monthN1[id]; x++) f += n1Cost(id, x);   // 2e N1 : exceptionnelle ; au-delà du plafond : interdite
           f += Math.max(0, monthMeal[id] - CAP.meal) * CAP_PENALTY;   // repas au-delà du plafond mensuel
+          if (before[id]) { // rapprochements avec le mois précédent (fenêtre glissante)
+            let nights = 0;
+            days.forEach(function (d) {
+              const a = d.assign[id]; if (!a || d.role !== 'J3') return;
+              if (a.n1) f += gapN1(id, d.date);
+              if (a.meal) f += gapMeal(id, d.date);
+              if (a.rank <= cfg.nightCount) { f += gapNight(id, d.date, nights); nights++; }
+            });
+          }
         }
         return f;
       };
@@ -1309,7 +1343,7 @@
     daysBetween: daysBetween, monthRange: monthRange, normalizeDate: normalizeDate, normalizeType: normalizeType,
     normValue: normValue, frenchHolidays: frenchHolidays, holidaySet: holidaySet, dayType: dayType,
     buildRoles: buildRoles, slotMetrics: slotMetrics, computeCounters: computeCounters, generateMonth: generateMonth,
-    DEFAULT_OPTION_PERIODS: DEFAULT_OPTION_PERIODS, DEFAULT_QUOTAS: DEFAULT_QUOTAS, DEFAULT_BC: DEFAULT_BC, DEFAULT_QUOTA_TYPES: DEFAULT_QUOTA_TYPES,
+    HISTORY_DAYS: HISTORY_DAYS, GAP_DAYS: GAP_DAYS, DEFAULT_OPTION_PERIODS: DEFAULT_OPTION_PERIODS, DEFAULT_QUOTAS: DEFAULT_QUOTAS, DEFAULT_BC: DEFAULT_BC, DEFAULT_QUOTA_TYPES: DEFAULT_QUOTA_TYPES,
     quotaFor: quotaFor, bcFor: bcFor, quotaCheck: quotaCheck, quotaCycle: quotaCycle, quotaRange: quotaRange, cardinalOf: cardinalOf,
     ABSENCE_TYPES: ABSENCE_TYPES, absenceLabel: absenceLabel, cycleSpan: cycleSpan, requestSpan: requestSpan,
     leaveBalance: leaveBalance, DEFAULT_LEAVE: DEFAULT_LEAVE, RECUP_TYPES: RECUP_TYPES,
