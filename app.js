@@ -9,6 +9,9 @@
   const DOW = ['Di', 'Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa'];
   const TYPES = { CF: 'Congé fractionné (CF)', CYC: 'Congé cycle (Cyc)', EXC: 'Congé exceptionnel (Exc)', RS: 'Récup RS', RMT: 'Récup RMT', RPT: 'Récup RPT', REC: 'Récup (non précisée)', FORM: 'Formation (valeur : code, ex. GB)', ABS: 'Autre absence', AM: 'Arrêt maladie', RENFORT: 'Renfort disponible', VEUT: 'Souhaite', EVITE: 'Évite', FIXE: 'Créneau imposé', CDT: 'Chef de tour (sur la période)' };
   const COUNTER_FIELDS = [['hours', 'Heures'], ['nights', 'Nuits'], ['n1', 'N1 🌙'], ['meal', 'Repas 🍽️'], ['evenings', 'Soirées J3'], ['nightWE', 'Nuits WE/férié'], ['j0', 'J0'], ['r1', 'CDT']];
+  // Ordre des colonnes dans les statistiques (Damien, 26/12/2026) : N1, repas, J0, nuits, CDT, puis le reste
+  const STAT_ORDER = ['n1', 'meal', 'j0', 'nights', 'r1', 'nightWE', 'evenings', 'hours'];
+  const STAT_FIELDS = STAT_ORDER.map(function (k) { return COUNTER_FIELDS.filter(function (f) { return f[0] === k; })[0]; });
 
   /* ---------- État ---------- */
   function defaultState() {
@@ -977,8 +980,8 @@
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(exportRows(state.months[ui.month])), ui.month);
     const st = statsFor(ui.month);
-    const srows = [['Agent'].concat(COUNTER_FIELDS.map(function (f) { return f[1] + ' (cumul)'; })).concat(['Jours', 'Jours WE'])];
-    ids().forEach(function (id) { const c = st.after[id]; srows.push([id].concat(COUNTER_FIELDS.map(function (f) { return num(c[f[0]]); })).concat([c.days, c.weDays])); });
+    const srows = [['Agent'].concat(STAT_FIELDS.map(function (f) { return f[1] + ' (cumul)'; })).concat(['Jours', 'Jours WE'])];
+    ids().forEach(function (id) { const c = st.after[id]; srows.push([id].concat(STAT_FIELDS.map(function (f) { return num(c[f[0]]); })).concat([c.days, c.weDays])); });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(srows), 'Stats');
     XLSX.writeFile(wb, 'planning-' + ui.month + '.xlsx');
   }
@@ -1025,10 +1028,10 @@
   function statsTableHtml(month) {
     const st = statsFor(month);
     const reg = state.cfg.agents.filter(function (a) { return !a.renfort; }).map(function (a) { return a.id; });
-    const keys = COUNTER_FIELDS.map(function (f) { return f[0]; }).concat(['days', 'weDays']);
+    const keys = STAT_ORDER.concat(['days', 'weDays']);
     const ref = P.teamRef(st.after, reg, state.cfg, COUNTER_FIELDS.map(function (f) { return f[0]; }));
     const cdtIds = reg.filter(function (id) { return st.after[id].cdtDays > 0; }); // agents ayant été chefs de tour
-    const labels = COUNTER_FIELDS.concat([['days', 'Jours travaillés'], ['weDays', 'Jours WE/férié']]);
+    const labels = STAT_FIELDS.concat([['days', 'Jours travaillés'], ['weDays', 'Jours WE/férié']]);
     let h = '<table class="stats" style="width:100%"><thead><tr><th>Agent</th>' + labels.map(function (l) { return '<th>' + l[1] + '</th>'; }).join('') + '<th>Souhaits OK / KO</th><th>Jours d\'absence</th></tr></thead><tbody>';
     sortedAgents().forEach(function (a) {
       if (a.renfort) return; // renforts hors statistiques (Damien, 24/12/2026)
