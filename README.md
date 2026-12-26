@@ -25,9 +25,13 @@ Application web statique (HTML/JS, sans serveur) pour générer le planning mens
 
 **Le moins servi en N1 fait une N1 dans le mois** : l'agent qui a le moins de N1 au début du mois (rapporté aux jours travaillés, au moins une demi-N1 derrière le plus servi) et qui est présent sur au moins un J3 fait une N1 dans le mois, sauf s'il a fait la N1 au cycle précédent. S'ils sont plusieurs ex æquo, la N1 va d'abord à celui à qui il reste le moins de nuits possibles avant le plafond. Si c'est impossible (plafond ou part de nuits, journées figées ou imposées), une alerte le signale.
 
-**Même règle pour le repas et le J0** : le moins servi en repas fait un repas dans le mois, le moins servi en J0 tient un J0 (s'il y a des J0 ce mois-là et qu'il est disponible), sauf s'il l'a fait au cycle précédent. Pour le J0, « moins servi » se compte en nombre de J0, avec au moins 1 de retard. Alerte si c'est impossible.
+**Même règle pour le repas et le J0** : le moins servi en repas fait un repas dans le mois, le moins servi en J0 tient un J0 (s'il y a des J0 ce mois-là et qu'il est disponible). S'il vient de le faire, il le fait plus tard dans le mois (N1 et repas, voir plus bas) ; pour le J0, s'il l'a tenu au cycle précédent, il est dispensé du mois. Pour le J0, « moins servi » se compte en nombre de J0, avec au moins 1 de retard. Alerte si c'est impossible.
 
 **Au plus 1 J0 par agent et par mois** (comme 1 repas) : réglage « J0 max. par agent et par mois » dans Paramètres › Règles et pondérations. Un 2e J0 n'est donné que si tous les agents disponibles ont déjà le leur (alerte). Un échange manuel qui donne un 2e J0 du mois à un agent est signalé ⚠ ; l'échange de deux J0 entre deux agents ne l'est pas.
+
+**Au moins 3 cycles entre deux N1, et entre deux repas, d'un même agent** (mois d'avant compris) : un agent qui a fait la N1 à l'un des 2 J3 précédents ne la refait pas, dès qu'un autre agent de nuit peut la prendre sans dépasser le plafond de N1 du mois ; même chose pour le repas (plafond de 1 repas par mois). Réglage : « Cycles min. entre deux N1 / deux repas » dans Paramètres › Règles et pondérations (3 par défaut, 4 possible, au plus 5). Si c'est impossible (autres agents de nuit au plafond ou eux aussi trop proches, journée figée, N1 ou repas imposé), le TDS est généré avec une alerte « N1 à moins de 3 cycles de sa précédente » (ou « repas … »).
+
+**Le moins servi** qui vient de faire la N1 (ou le repas) n'est pas dispensé du mois : il la fait plus tard dans le mois, une fois l'écart minimum respecté.
 
 **Écart de N1 toujours sous 2** : en plus de la règle du mois précédent, aucune N1 n'est donnée si elle amène l'écart de N1 entre agents à 2 ou plus, sauf pour éviter deux N1 de suite au même agent. Réglage : Paramètres › Règles et pondérations › « N1, repas, nuits trop proches du mois précédent » (160 par défaut, 0 pour l'arrêter).
 
